@@ -261,7 +261,7 @@ and exits 1.
 | `superior` | string or null | superior's display name |
 | `duties` | object[] | open duties, held first: `id`, `status`, `stage`, `stage_label`, `outcome`, `scope`, `done_criteria`, `decision_rights`, `hold` (release condition, `(+N)` more), `source` (quote), full intent/escalation/plan/execution-root/version/note/issuer/assignee and original-unit fields |
 | `peers` | string[] | same-bu members, the bu head, direct subordinates, holders of leases overlapping my duties |
-| `leases` | string[] | my live leases |
+| `leases` | string[] | my live leases as `<id> <key> <mode>` |
 | `escalations` | string[] | open escalations I raised or must answer |
 | `cancels` | string[] | cancelled team, bu or duties that affect me |
 | `norms` | string[] | one or two behaviour reminders (see `docs/protocol.md`) |
@@ -277,7 +277,7 @@ survive truncation; more holds collapse into `보류 +N`.
 `gaebu board --json` prints `{rev, token, teams: [...], user_queue: [...]}`.
 Each team lists its bus (with any `hold`), and each bu lists its members with
 display name, binding (`quiet` included), open duties as duty views in stage
-order, and live leases. MCP `board` returns the same view for the caller's
+order, and live leases as `<id> <key>`. MCP `board` returns the same view for the caller's
 team. Units are parent-first with `parent` and `depth`, so clients do not flatten the hierarchy. Registered teams include their derived `schedule` view. `duty show` and MCP `duty_get` read complete contracts, including ended duties, within the requesting member's team.
 
 `token` is a hash of the view itself without `rev`, so it changes when a stage

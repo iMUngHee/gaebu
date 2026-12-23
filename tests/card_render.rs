@@ -206,7 +206,24 @@ fn card_contains_chain_superior_duty_peers_leases() {
     assert!(text.contains("cargo test passes"));
     assert!(c.peers.iter().any(|p| p == "좌장군 nuzu"));
     assert!(text.contains("src/hook.rs"));
-    assert!(c.leases.iter().any(|l| l.starts_with("src/hook.rs")));
+    assert!(text.contains("l-1 src/hook.rs exclusive"));
+    assert_eq!(c.leases, ["l-1 src/hook.rs exclusive"]);
+    let board = board::board(&st, 1_000, None, &|_| None);
+    let holder = board.teams[0]
+        .bus
+        .iter()
+        .flat_map(|bu| &bu.members)
+        .find(|m| m.id == "m-3")
+        .unwrap();
+    assert_eq!(holder.leases, ["l-1 src/hook.rs"]);
+    let expired = board::board(&st, st.leases["l-1"].expires_at, None, &|_| None);
+    assert!(
+        expired.teams[0]
+            .bus
+            .iter()
+            .flat_map(|bu| &bu.members)
+            .all(|m| m.leases.is_empty())
+    );
     assert_eq!(c.binding, "bound");
     assert_eq!(c.rev, 7);
 }

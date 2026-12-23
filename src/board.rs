@@ -120,7 +120,7 @@ pub fn board(
                                     .leases
                                     .values()
                                     .filter(|l| l.holder == m.id && l.expires_at > now)
-                                    .map(|l| l.key.clone())
+                                    .map(|l| format!("{} {}", l.id, l.key))
                                     .collect(),
                             }
                         })

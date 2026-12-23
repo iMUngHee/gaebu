@@ -52,6 +52,9 @@ the state, and anything to do after upgrading.
 
 ### Changed
 
+- Cards and the board show the lease id before the key. Use the id to renew,
+  release or force-release that lease.
+
 - Schedule commands print their result before they send notices, like the
   other commands, so a slow pager cannot hide what was done (fc8702b).
 - Notices from `schedule init`, `schedule manager` and Schedule holds go out

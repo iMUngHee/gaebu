@@ -189,7 +189,7 @@ pub fn build(st: &State, member: &str, now: Ms, last_seen: Option<Ms>) -> Option
         .values()
         .filter(|l| l.holder == m.id && l.expires_at > now)
         // No countdown here: the card hash must not change every minute.
-        .map(|l| format!("{} {:?}", l.key, l.mode).to_lowercase())
+        .map(|l| format!("{} {} {:?}", l.id, l.key, l.mode).to_lowercase())
         .collect();
 
     let escalations: Vec<String> = st

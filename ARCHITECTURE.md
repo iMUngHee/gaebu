@@ -71,6 +71,8 @@ A change to both a Schedule and the state takes the Schedule's lock first and
 
 ## Decisions
 
+- **Renew and release leases by id.** Cards and the board show the id first.
+  A key can name several shared leases or a later lease on the same path.
 - **One crate.** The layers are held by a test, not by crates. Splitting would
   add manifests and a public API to maintain for a binary nobody links.
 - **One JSON state under one lock, no daemon.** Commands are short and rare, and
@@ -107,7 +109,6 @@ Each entry waits for the maintainer. Once decided it moves to
 | Decision | Evidence | Proposal |
 | --- | --- | --- |
 | Show an answer after it was given | `Escalation::answer` is stored, but `duty show` and the card print neither the question nor the answer | Print both in `duty show`, and the last answer on the card |
-| Name a lease by its key | `lease release` takes only an id, and the board and card print only keys | Accept the key when one live lease of the caller has it, and print ids |
 | Put questions to the human in the panel's band | `BoardView::user_queue` reaches the panel but not `bandSummary` | Count it first in the band |
 | Show blocked work and holds to the commander | A commander's card lists its own duties. Subordinates' blocked duties appear on the board, and only a Schedule manager's card counts blocked items | Add a short list of subordinate duties that need a decision |
 | Name what is missing in `no_grant` | The refusal names neither the verb nor who can grant it, and `me` prints no grants | Name the verb, the scope and the nearest holder; print own grants in `me` |
