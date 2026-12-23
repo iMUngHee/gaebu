@@ -36,6 +36,9 @@ the state, and anything to do after upgrading.
 - A Codex member keeps its seat and leases when the Codex process restarts.
   pager's roster shows the old process as gone until the session's next hook,
   and Gaebu took that for the end of the session (a0007f1).
+- A question is closed when its asker is dismissed or its team or bu is
+  cancelled. It stayed in the human's queue for good, since nobody could
+  answer or withdraw it (c92bb9e).
 - A Schedule change is refused when the caller's session moved to another
   team while the command waited for the lock (a4da85f).
 - A held duty shows as held in the Schedule before it is accepted (a4da85f).
@@ -55,7 +58,7 @@ the state, and anything to do after upgrading.
 - Cards and the board show the lease id before the key. Use the id to renew,
   release or force-release that lease (b4c4908).
 - When a member lacks a required verb, `no_grant` names the verb and any
-  requested scope.
+  requested scope (f1525f7).
 - Schedule commands print their result before they send notices, like the
   other commands, so a slow pager cannot hide what was done (fc8702b).
 - Notices from `schedule init`, `schedule manager` and Schedule holds go out
