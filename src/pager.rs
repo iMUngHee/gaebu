@@ -223,13 +223,23 @@ pub fn parse_whoami(text: &str) -> Result<WhoAmI> {
 /// cells that hold the same words (THREAD is `unknown` for every Claude
 /// session), and ROOT may contain spaces. pager aligns columns by character
 /// count, so positions are counted in characters, not bytes.
+///
+/// HOST is the process a session's last hook ran in. Claude has one for each
+/// session, so `gone` proves the session ended. One Codex process runs many
+/// threads and may be replaced before a thread's next hook, so there it proves
+/// nothing.
 pub fn parse_who(text: &str) -> Vec<(String, HostStatus)> {
     let mut lines = text.lines().skip_while(|line| !line.starts_with("NAME"));
     let Some(header) = lines.next() else {
         return Vec::new();
     };
     let column = |name: &str| header.find(name).map(|at| header[..at].chars().count());
-    let (Some(host), Some(last)) = (column("HOST"), column("LAST")) else {
+    let (Some(tool), Some(root), Some(host), Some(last)) = (
+        column("TOOL"),
+        column("ROOT"),
+        column("HOST"),
+        column("LAST"),
+    ) else {
         return Vec::new();
     };
     // Rows follow the header without a gap; the first line that has no HOST
@@ -237,13 +247,17 @@ pub fn parse_who(text: &str) -> Vec<(String, HostStatus)> {
     lines
         .map_while(|line| {
             let name = line.split_whitespace().next()?;
-            let cell: String = line
-                .chars()
-                .skip(host)
-                .take(last.saturating_sub(host))
-                .collect();
-            let status = match cell.trim() {
+            let cell = |from: usize, to: usize| -> String {
+                let text: String = line
+                    .chars()
+                    .skip(from)
+                    .take(to.saturating_sub(from))
+                    .collect();
+                text.trim().to_owned()
+            };
+            let status = match cell(host, last).as_str() {
                 "live" => HostStatus::Live,
+                "gone" if cell(tool, root) == "codex" => HostStatus::Unknown,
                 "gone" => HostStatus::Gone,
                 "unknown" => HostStatus::Unknown,
                 _ => return None,

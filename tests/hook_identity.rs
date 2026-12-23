@@ -128,6 +128,19 @@ fn parse_who_reads_pager_output_verbatim() {
         ("nuzu".to_owned(), HostStatus::Gone),
     ];
     assert_eq!(parse_who(text), expected);
+
+    // One Codex process runs many threads, and the row keeps the old process
+    // until the thread's next hook.
+    let restarted = "NAME  TOOL    ROOT               HOST     LAST      THREAD\n\
+                     bepo  codex   /home/user/gaebu   gone     3m ago    unknown\n\
+                     nuzu  claude  /home/user/gaebu   gone     3m ago    unknown\n";
+    assert_eq!(
+        parse_who(restarted),
+        vec![
+            ("bepo".to_owned(), HostStatus::Unknown),
+            ("nuzu".to_owned(), HostStatus::Gone),
+        ]
+    );
     assert!(parse_who("no recent or confirmed available sessions\n").is_empty());
 
     // A roster from before THREAD existed, and one with a column after it.

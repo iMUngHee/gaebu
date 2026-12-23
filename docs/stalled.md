@@ -46,7 +46,7 @@ has not been verified on a Codex host.
 | `idle_after_stop` | A duty is accepted, not held, not waiting on a question or on a [recorded wait](#waiting-on-purpose) that still holds, and its assignee rests | the assignee |
 | `counterpart_idle` | A duty waits on someone else who rests: the member a question went to, the assignee of a proposed duty, the issuer of a blocked one, or the member an accepted duty's recorded wait names | that member |
 | `ready_but_idle` | A Schedule item is `ready`, its task master, the head of the item's unit, rests, and the master [has room](#ready-items) for it | the task master |
-| `host_gone` | An open duty's assignee is bound to a session pager reports gone | the assignee, whose session is gone |
+| `host_gone` | An open duty's assignee is bound to a Claude session pager reports gone | the assignee, whose session is gone |
 | `unknown` | A session log, a Schedule or pager's roster could not be read | — |
 
 Left out on purpose:
