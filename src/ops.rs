@@ -35,13 +35,27 @@ pub fn root_appoint(
     require_root_evidence(st, ev)?;
     let key = root_key(ev, "appoint", alias);
     if let Some(action) = st.root_actions.get(&key) {
-        return Ok(out(
-            "already appointed",
-            vec![
-                st.teams[&action.team].commander.clone(),
-                action.team.clone(),
-            ],
-        ));
+        let appointed = &st.teams[&action.team];
+        if team.is_some_and(|name| name != appointed.name) {
+            return refuse(
+                Reason::Conflict,
+                format!(
+                    "these words already appointed {alias} to team {}",
+                    appointed.name
+                ),
+            );
+        }
+        let confirms = ev.strength == Strength::Explicit
+            && action
+                .evidence
+                .as_ref()
+                .is_some_and(|e| e.strength == Strength::Inferred);
+        if !confirms {
+            return Ok(out(
+                "already appointed",
+                vec![appointed.commander.clone(), action.team.clone()],
+            ));
+        }
     }
     // The user later confirms, in words naming both the action and the
     // target, a seat appointed from inferred words: the seat stays as it is
@@ -81,7 +95,10 @@ pub fn root_appoint(
             {
                 return Ok(out("already appointed explicitly", vec![mid, tid]));
             }
-            if let Some(o) = &old {
+            // The prompt that appointed the seat may also confirm it.
+            if let Some(o) = &old
+                && !same_prompt(o, ev)
+            {
                 newer(ev, o.at)?;
             }
             if let Some(g) = st.grants.get_mut(&gid) {
@@ -100,12 +117,7 @@ pub fn root_appoint(
             return Ok(out("appointment confirmed explicitly", vec![mid, tid]));
         }
     }
-    if alias.trim().is_empty()
-        || st
-            .members
-            .values()
-            .any(|m| m.status == MemberStatus::Active && m.binding.alias == alias)
-    {
+    if alias.trim().is_empty() || authz::alias_holder(st, alias).is_some() {
         return refuse(Reason::Conflict, "alias already assigned or empty");
     }
     let name = team.unwrap_or(alias);
@@ -201,25 +213,19 @@ pub fn root_assign(
     let mut ids = Vec::new();
     for alias in aliases {
         let key = root_key(ev, "assign", alias);
-        if st.root_actions.contains_key(&key) {
-            // Report the active seat holding this alias, so a repeat can
-            // still bind a caller's own pending seat.
-            ids.extend(
-                st.members
-                    .values()
-                    .find(|m| m.status == MemberStatus::Active && m.binding.alias == *alias)
-                    .map(|m| m.id.clone()),
-            );
+        let holder = authz::alias_holder(st, alias);
+        if st.root_actions.contains_key(&key)
+            && let Some(seat) = holder.filter(|m| m.team == commander.team)
+        {
+            // Report the seat holding this alias, so a repeat can still bind
+            // a caller's own pending seat.
+            ids.push(seat.id.clone());
             continue;
         }
         if alias == to_alias {
             return refuse(Reason::Conflict, "superior cycle");
         }
-        if st
-            .members
-            .values()
-            .any(|m| m.status == MemberStatus::Active && m.binding.alias == *alias)
-        {
+        if holder.is_some() {
             return refuse(
                 Reason::Conflict,
                 "alias already assigned; use move or rebind",
@@ -382,18 +388,40 @@ pub fn root_hold(
         return refuse(Reason::InvalidArgument, "until must be 1-120 characters");
     }
     let key = root_key(ev, "hold", target);
-    if st.root_actions.contains_key(&key) {
-        return Ok(out("already held", vec![target.into()]));
-    }
     let (team, author) = hold_target(st, ev, target)?;
+    if let Some(duty) = st.duties.get(target)
+        && !duty_open(duty.status)
+    {
+        return refuse(
+            Reason::Conflict,
+            format!(
+                "duty {target} already ended ({}); there is no work to hold",
+                duty.status.word()
+            ),
+        );
+    }
+    let bu = st.duties.get(target).map_or(target, |duty| &duty.bu);
+    if authz::bu_cancelled(st, bu) {
+        return refuse(
+            Reason::Cancelled,
+            format!("bu {bu} is cancelled or closed; there is no work to hold"),
+        );
+    }
     let hold = crate::model::Hold {
         evidence: ev.clone(),
         until: until.into(),
         at: now,
     };
     let slot = hold_slot(st, target)?;
-    if slot.is_some() {
-        return refuse(Reason::Conflict, "already held; release it first");
+    if let Some(held) = slot {
+        // A retry of the same directive. A new condition is a new directive.
+        if held.until == until && same_prompt(&held.evidence, ev) {
+            return Ok(out("already held", vec![target.into()]));
+        }
+        return refuse(
+            Reason::Conflict,
+            format!("already held until: {}; release it first", held.until),
+        );
     }
     *slot = Some(hold);
     root_done(st, now, ev, key, &team);
@@ -414,11 +442,11 @@ pub fn root_hold(
 pub fn root_release(st: &mut State, now: Ms, ev: &Evidence, target: &str) -> Result<Outcome> {
     require_root_evidence(st, ev)?;
     let key = root_key(ev, "release", target);
-    if st.root_actions.contains_key(&key) {
-        return Ok(out("already released", vec![target.into()]));
-    }
     let (team, author) = hold_target(st, ev, target)?;
     let Some(old) = hold_slot(st, target)?.take() else {
+        if st.root_actions.contains_key(&key) {
+            return Ok(out("already released", vec![target.into()]));
+        }
         return refuse(Reason::NotFound, "no hold on target");
     };
     root_done(st, now, ev, key, &team);
@@ -503,6 +531,10 @@ fn held_assignees(st: &State, target: &str) -> Vec<String> {
     out
 }
 
+fn live_bound_seat<'a>(st: &'a State, session_id: &str) -> Option<&'a Member> {
+    authz::bound_seat(st, session_id).filter(|m| authz::live_seat(st, m))
+}
+
 /// Called from the target session's hook: confirm a pending binding when the
 /// alias pager reports for `session_id` matches. Returns the member confirmed.
 pub fn confirm_binding(
@@ -512,11 +544,7 @@ pub fn confirm_binding(
     tool: Tool,
     reported_alias: &str,
 ) -> Result<Option<String>> {
-    if st.members.values().any(|m| {
-        m.status == MemberStatus::Active
-            && m.binding.state == BindingState::Bound
-            && m.binding.session_id.as_deref() == Some(session_id)
-    }) {
+    if live_bound_seat(st, session_id).is_some() {
         return Ok(None);
     }
     let id = st
@@ -578,11 +606,7 @@ pub fn bind_own_seat(
     }
     // `confirm_binding` leaves the seat pending for a session bound elsewhere,
     // and the hook skips pending checks for a session it already knows.
-    if let Some(held) = st.members.values().find(|m| {
-        m.status == MemberStatus::Active
-            && m.binding.state == BindingState::Bound
-            && m.binding.session_id.as_deref() == Some(session_id)
-    }) {
+    if let Some(held) = live_bound_seat(st, session_id) {
         return refuse(
             Reason::Conflict,
             format!(
@@ -907,11 +931,7 @@ pub fn member_add(
     if authz::bu_cancelled(st, bu) {
         return refuse(Reason::Cancelled, "bu cancelled");
     }
-    if st
-        .members
-        .values()
-        .any(|m| m.status == MemberStatus::Active && m.binding.alias == alias)
-    {
+    if authz::alias_holder(st, alias).is_some() {
         return refuse(Reason::Conflict, "alias already assigned");
     }
     let id = add_member(st, now, &a.team, bu, &b.head, alias, title);
@@ -1125,6 +1145,19 @@ pub struct DutySpec {
 }
 
 impl DutySpec {
+    /// A duty says what is owed and how to check it.
+    fn require_terms(&self) -> Result<()> {
+        for (term, text) in [
+            ("an outcome", &self.outcome),
+            ("done criteria", &self.done_criteria),
+        ] {
+            if text.trim().is_empty() {
+                return refuse(Reason::InvalidArgument, format!("a duty needs {term}"));
+            }
+        }
+        Ok(())
+    }
+
     /// A quote that was not resolved into a verified source is refused.
     fn verified_source(&self) -> Result<Option<Source>> {
         match (&self.source_quote, &self.source) {
@@ -1146,6 +1179,7 @@ pub fn duty_issue(
     let m = find_member(st, assignee)?.clone();
     below(st, &a, &m)?;
     authz::require(st, &a.id, Verb::Assign, &spec.scope)?;
+    spec.require_terms()?;
     let scope = scope::normalize_list(&spec.scope)?;
     let source = spec.verified_source()?;
     let id = st.mint("d");
@@ -1323,6 +1357,7 @@ pub fn duty_amend(
     if version != d.version || !duty_open(d.status) {
         return refuse(Reason::Conflict, "duty version or status changed");
     }
+    spec.require_terms()?;
     let scope = scope::normalize_list(&spec.scope)?;
     let source = spec.verified_source()?;
     let mut required = d.scope.clone();
@@ -2068,6 +2103,9 @@ fn scope_for_verbs(verbs: &[Verb], scope: &[String]) -> Result<()> {
     }
     Ok(())
 }
+fn same_prompt(a: &Evidence, b: &Evidence) -> bool {
+    a.session_id == b.session_id && a.prompt_seq == b.prompt_seq
+}
 fn newer(ev: &Evidence, at: Ms) -> Result<()> {
     if ev.at <= at {
         refuse(
@@ -2093,17 +2131,11 @@ fn pending(alias: &str, now: Ms) -> Binding {
 fn find_member<'a>(st: &'a State, id: &str) -> Result<&'a Member> {
     st.members
         .get(id)
-        .or_else(|| {
-            st.members
-                .values()
-                .find(|m| m.binding.alias == id && m.status == MemberStatus::Active)
-        })
+        .or_else(|| authz::seat_for_alias(st, id))
         .ok_or_else(|| Error::new(Reason::NotFound, "member not found"))
 }
 fn alias_member<'a>(st: &'a State, alias: &str) -> Result<&'a Member> {
-    st.members
-        .values()
-        .find(|m| m.binding.alias == alias && m.status == MemberStatus::Active)
+    authz::seat_for_alias(st, alias)
         .ok_or_else(|| Error::new(Reason::NotFound, "alias not assigned"))
 }
 fn find_duty<'a>(st: &'a State, id: &str) -> Result<&'a Duty> {
@@ -2242,11 +2274,7 @@ fn add_member(
     id
 }
 fn rebind(st: &mut State, now: Ms, author: &str, member: &str, alias: &str) -> Result<()> {
-    if st
-        .members
-        .values()
-        .any(|m| m.id != member && m.status == MemberStatus::Active && m.binding.alias == alias)
-    {
+    if authz::alias_holder(st, alias).is_some_and(|m| m.id != member) {
         return refuse(Reason::Conflict, "alias already assigned");
     }
     let mut affected = vec![member.to_owned()];

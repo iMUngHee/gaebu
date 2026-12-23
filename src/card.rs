@@ -163,7 +163,7 @@ pub fn duty_view(st: &State, duty: &Duty, now: Ms, assignee_seen: Option<Ms>) ->
     });
     DutyView {
         id: duty.id.clone(),
-        status: status_word(duty.status).into(),
+        status: duty.status.word().into(),
         stage,
         stage_label: stage.label().into(),
         outcome: duty.outcome.clone(),
@@ -214,18 +214,6 @@ pub fn display(st: &State, m: &Member) -> String {
     } else {
         let bu = st.bus.get(&m.bu).map(|b| b.name.as_str()).unwrap_or("?");
         format!("{bu} 속관 {} {}", m.title, m.binding.alias)
-    }
-}
-
-pub(crate) fn status_word(s: DutyStatus) -> &'static str {
-    match s {
-        DutyStatus::Proposed => "proposed",
-        DutyStatus::Accepted => "accepted",
-        DutyStatus::Declined => "declined",
-        DutyStatus::Blocked => "blocked",
-        DutyStatus::Done => "done",
-        DutyStatus::Cancelled => "cancelled",
-        DutyStatus::HandedOff => "handed_off",
     }
 }
 

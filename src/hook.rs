@@ -7,7 +7,7 @@
 use crate::model::Tool;
 use crate::pager::Pager;
 use crate::store::Store;
-use crate::{Error, Reason, Result, card, evidence, model, ops, store};
+use crate::{Error, Reason, Result, authz, card, evidence, model, ops, store};
 use serde::Deserialize;
 use serde_json::json;
 use std::io::{Read, Write};
@@ -214,31 +214,29 @@ fn run_budget(
             return Err(Error::new(Reason::Busy, "hook budget exhausted"));
         }
         let mut st = store.read_view()?;
-        member_known = st.members.values().any(|m| {
-            m.status == model::MemberStatus::Active
-                && m.binding.state == model::BindingState::Bound
-                && m.binding.session_id.as_deref() == Some(&input.session_id)
-        });
-        let pending = st.members.values().any(|m| {
-            m.status == model::MemberStatus::Active
-                && m.binding.state == model::BindingState::Pending
-        });
-        if !member_known && !pending {
-            return Ok(None);
-        }
-        if !member_known && pending {
+        let seat = authz::bound_seat(&st, &input.session_id);
+        member_known = seat.is_some_and(|m| authz::live_seat(&st, m));
+        // A seat designated for this session may wait beside a cancelled one.
+        let pending = st
+            .members
+            .values()
+            .any(|m| m.binding.state == model::BindingState::Pending && authz::live_seat(&st, m));
+        'confirm: {
+            if member_known || !pending {
+                break 'confirm;
+            }
             if sighting.pending_checked_rev == Some(st.rev)
                 && sighting
                     .pending_checked_at
                     .is_some_and(|at| now.saturating_sub(at) < 300_000)
             {
-                return Ok(None);
+                break 'confirm;
             }
             // Only start a check that can finish: pager and the confirming
             // transaction must fit. A skipped check is not stamped, so it is
             // tried again on the next prompt; the stamp itself is best-effort.
             if remaining() < Duration::from_millis(1_500) + store::HOOK_DEADLINE {
-                return Ok(None);
+                break 'confirm;
             }
             let asked = pager.whoami(Some(&input.session_id));
             // Cache real attempts, failed or not, so an unavailable pager
@@ -258,13 +256,13 @@ fn run_budget(
             }
             if let Some(alias) = who.alias
                 && st.members.values().any(|m| {
-                    m.status == model::MemberStatus::Active
-                        && m.binding.state == model::BindingState::Pending
+                    m.binding.state == model::BindingState::Pending
                         && m.binding.alias == alias
+                        && authz::live_seat(&st, m)
                 })
             {
                 if remaining() < store::HOOK_DEADLINE {
-                    return Ok(None);
+                    break 'confirm;
                 }
                 let confirmed = store.transact(store::HOOK_DEADLINE, |st| {
                     ops::confirm_binding(st, now, &input.session_id, tool, &alias)
@@ -276,11 +274,7 @@ fn run_budget(
                 st = store.read_view()?;
             }
         }
-        let Some(member) = st.members.values().find(|m| {
-            m.status == model::MemberStatus::Active
-                && m.binding.state == model::BindingState::Bound
-                && m.binding.session_id.as_deref() == Some(&input.session_id)
-        }) else {
+        let Some(member) = authz::bound_seat(&st, &input.session_id) else {
             return Ok(None);
         };
         if remaining().is_zero() {
@@ -395,6 +389,8 @@ mod tests {
         let _cleanup = RemoveOnDrop(home.clone());
         let store = Store::open(&home).unwrap();
         let mut value = serde_json::to_value(model::State::default()).unwrap();
+        value["teams"]["t"] = json!({"id":"t","name":"fixture","project":"p","commander":"m","root_bu":"b","status":"active","created_at":1,"cancelled_at":null});
+        value["bus"]["b"] = json!({"id":"b","team":"t","parent":null,"name":"fixture","head":"m","status":"open","created_at":1});
         value["members"]["m"] = json!({"id":"m","team":"t","bu":"b","superior":null,"title":"fixture","status":"active","binding":{"state":"pending","alias":"target","tool":null,"session_id":null,"designated_at":1,"bound_at":null,"vacated_at":null,"vacated_reason":null},"created_at":1});
         store
             .transact(store::CLI_DEADLINE, |st| {

@@ -65,6 +65,7 @@ enum Cmd {
     },
     /// Root directive: put aliases under a commander.
     Assign {
+        #[arg(required = true)]
         aliases: Vec<String>,
         #[arg(long)]
         to: String,
@@ -626,43 +627,9 @@ fn root_op(
 ) -> Result<()> {
     let caller = mutating_caller(pager)?;
     let now = now_ms();
-    let log = store.session(&caller.session_id);
-    let global = store.session(GLOBAL_MARKERS);
-    // Checked twice: once to fail fast, and again under the state lock so a
-    // Stop, peer prompt or missed prompt recorded meanwhile still wins.
-    let verify = || -> Result<crate::model::Evidence> {
-        let mut ev = evidence::current_turn_evidence(
-            &caller.session_id,
-            &log.events()?,
-            &log.composers()?,
-            quote,
-            now_ms(),
-        )?;
-        ev.strength = if explicit {
-            crate::model::Strength::Explicit
-        } else {
-            crate::model::Strength::Inferred
-        };
-        // A prompt the hook could not record (in this session, or in a hook
-        // that could not even tell which session it was) may have arrived
-        // after the quoted one; then the quoted prompt is not the current turn.
-        if log.unrecorded_after(ev.at)? || global.unrecorded_after(ev.at)? {
-            return Err(Error::new(
-                Reason::NoUserEvidence,
-                "a later prompt could not be recorded; restate the instruction",
-            ));
-        }
-        Ok(ev)
-    };
-    let first = verify()?;
+    let words = evidence::Directive::read(store, &caller.session_id, quote, explicit)?;
     let out = store.transact(store::CLI_DEADLINE, |st| {
-        let ev = verify()?;
-        if ev.sha256 != first.sha256 || ev.prompt_seq != first.prompt_seq {
-            return Err(Error::new(
-                Reason::NoUserEvidence,
-                "the current prompt changed while waiting; restate the instruction",
-            ));
-        }
+        let ev = words.confirm(st)?;
         let mut out = f(st, now, &ev)?;
         if let (Some(alias), Some(tool)) = (&caller.alias, caller.tool) {
             ops::bind_own_seat(st, now, &caller.session_id, tool, alias, &mut out)?;
@@ -1051,11 +1018,12 @@ fn dispatch(cmd: Cmd, json: bool, pager: &dyn Pager) -> Result<()> {
                 }
                 return Ok(());
             }
-            let report = crate::stalled::find(&store, pager, after, now_ms())?;
+            let now = now_ms();
+            let report = crate::stalled::find(&store, pager, after, now)?;
             if json {
                 print_json(&report);
             } else {
-                print!("{}", crate::stalled::render(&report));
+                print!("{}", crate::stalled::render(&report, now));
             }
             Ok(())
         }
@@ -1120,7 +1088,7 @@ fn dispatch(cmd: Cmd, json: bool, pager: &dyn Pager) -> Result<()> {
                 println!(
                     "{} [{}] {}\n의도: {}\n범위: {}\n결정권: {}\n완료 기준: {}\n계획: {}\n작업 위치: {}\n버전: {}\n메모: {}",
                     duty.id,
-                    card::status_word(duty.status),
+                    duty.status.word(),
                     duty.outcome,
                     duty.intent,
                     duty.scope.join(", "),

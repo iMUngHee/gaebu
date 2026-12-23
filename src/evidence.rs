@@ -6,9 +6,9 @@
 //! The engine checks the quote exists there; it never judges what it means.
 
 use crate::error::{Reason, Result, refuse};
-use crate::model::{Attest, Evidence, Ms};
+use crate::model::{Attest, Evidence, Ms, State, Strength, now_ms};
 use crate::ops::DutySpec;
-use crate::store::{ComposerRecord, EventKind, SessionEvent, Store};
+use crate::store::{ComposerRecord, EventKind, GLOBAL_MARKERS, SessionEvent, Store};
 use sha2::{Digest, Sha256};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -178,8 +178,88 @@ pub fn current_turn_evidence(
         },
         quote,
         at: latest.at,
-        strength: crate::model::Strength::Inferred,
+        strength: Strength::Inferred,
     })
+}
+
+/// The human's words behind a root directive. They are checked twice: once to
+/// fail fast, and again under the lock the directive commits with, so a Stop,
+/// a peer prompt or a missed prompt recorded meanwhile still wins.
+pub struct Directive<'a> {
+    store: &'a Store,
+    session_id: &'a str,
+    quote: &'a str,
+    strength: Strength,
+    first: Evidence,
+}
+
+impl<'a> Directive<'a> {
+    pub fn read(
+        store: &'a Store,
+        session_id: &'a str,
+        quote: &'a str,
+        explicit: bool,
+    ) -> Result<Self> {
+        let strength = if explicit {
+            Strength::Explicit
+        } else {
+            Strength::Inferred
+        };
+        let first = current_words(store, session_id, quote, strength)?;
+        Ok(Self {
+            store,
+            session_id,
+            quote,
+            strength,
+            first,
+        })
+    }
+
+    /// The evidence to record, checked again against the locked `st`.
+    pub fn confirm(&self, st: &State) -> Result<Evidence> {
+        let evidence = current_words(self.store, self.session_id, self.quote, self.strength)?;
+        if evidence.sha256 != self.first.sha256 || evidence.prompt_seq != self.first.prompt_seq {
+            return refuse(
+                Reason::NoUserEvidence,
+                "the current prompt changed while waiting; restate the instruction",
+            );
+        }
+        // Words older than the newest purged cancellation may predate a hold
+        // that purge erased.
+        crate::ops::require_root_evidence(st, &evidence)?;
+        Ok(evidence)
+    }
+}
+
+fn current_words(
+    store: &Store,
+    session_id: &str,
+    quote: &str,
+    strength: Strength,
+) -> Result<Evidence> {
+    let log = store.session(session_id);
+    let mut evidence = current_turn_evidence(
+        session_id,
+        &log.events()?,
+        &log.composers()?,
+        quote,
+        now_ms(),
+    )?;
+    // A prompt the hook could not record (in this session, or in a hook that
+    // could not even tell which session it was) may have arrived after the
+    // quoted one; then the quoted prompt is not the current turn.
+    if log.unrecorded_after(evidence.at)?
+        || store
+            .session(GLOBAL_MARKERS)
+            .unrecorded_after(evidence.at)?
+    {
+        return refuse(
+            Reason::NoUserEvidence,
+            "a later prompt could not be recorded; restate the instruction",
+        );
+    }
+    evidence.strength = strength;
+    Ok(evidence)
 }
 
 /// Find `quote` in a user prompt the hook recorded in this session, in any

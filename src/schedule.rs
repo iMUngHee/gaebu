@@ -489,36 +489,6 @@ impl Document {
     }
 }
 
-fn human_evidence(
-    store: &crate::store::Store,
-    caller: &crate::identity::Caller,
-    quote: &str,
-    explicit: bool,
-) -> Result<Evidence> {
-    let log = store.session(&caller.session_id);
-    let mut evidence = crate::evidence::current_turn_evidence(
-        &caller.session_id,
-        &log.events()?,
-        &log.composers()?,
-        quote,
-        now_ms(),
-    )?;
-    if log.unrecorded_after(evidence.at)?
-        || store
-            .session(crate::store::GLOBAL_MARKERS)
-            .unrecorded_after(evidence.at)?
-    {
-        return Err(Error::new(
-            Reason::NoUserEvidence,
-            "a later prompt was unrecorded",
-        ));
-    }
-    if explicit {
-        evidence.strength = Strength::Explicit;
-    }
-    Ok(evidence)
-}
-
 fn nonempty(text: &str, field: &str) -> Result<()> {
     if text.trim().is_empty() || text.len() > 16_384 {
         return Err(invalid(format!("{field} must contain 1-16384 bytes")));

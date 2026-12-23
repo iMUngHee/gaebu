@@ -170,17 +170,15 @@ pub(super) fn human_hold(
     release: bool,
 ) -> Result<Value> {
     let quote = args.text("evidence")?;
-    let verify = || human_evidence(store, caller, quote, args.explicit);
-    let first = verify()?;
-    operate(store, caller, args, true, |_st, _actor, _team, document| {
-        let ev = verify()?;
-        if ev.sha256 != first.sha256 || ev.prompt_seq != first.prompt_seq {
-            return Err(Error::new(Reason::NoUserEvidence, "current prompt changed"));
-        }
+    let words = crate::evidence::Directive::read(store, &caller.session_id, quote, args.explicit)?;
+    operate(store, caller, args, true, |st, _actor, _team, document| {
+        let ev = words.confirm(st)?;
         let index = item_index(&document.schedule, args.text("item")?)?;
         let item = &mut document.schedule.items[index];
         if release {
-            item.hold = None;
+            if item.hold.take().is_none() {
+                return Err(Error::new(Reason::NotFound, "no hold on this item"));
+            }
         } else {
             if item.hold.is_some() {
                 return Err(conflict("item already held; release it first"));

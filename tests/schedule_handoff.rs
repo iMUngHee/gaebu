@@ -1611,3 +1611,150 @@ fn repeated_handoff_accumulates_predecessors_and_retains_contract_reads() {
     .unwrap();
     assert_eq!(duty.team, f.teams[0].id);
 }
+
+#[test]
+fn held_duty_shows_as_held_before_it_is_accepted() {
+    let f = Fixture::new();
+    let item = f.add("held before acceptance", &[]);
+    let dispatch = f.dispatch(&item);
+    let duty = dispatch["duty"].as_str().unwrap();
+    let ev = f.prompt(0, "hold this fixture duty until approval");
+    f.store
+        .transact(CLI_DEADLINE, |st| {
+            ops::root_hold(st, now_ms(), &ev, duty, "human approval")
+        })
+        .unwrap();
+    let st = f.store.read_current().unwrap();
+    let view = schedule::view(&f.store, &st, &f.teams[0].id).unwrap();
+    assert_eq!(view["items"][0]["stage"], "held", "{view}");
+    assert!(
+        view["items"][0]["reasons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|reason| reason.as_str().unwrap().contains("human approval")),
+        "{view}"
+    );
+    let card = gaebu::card::build(&st, &f.teams[0].worker_id, now_ms(), Some(now_ms())).unwrap();
+    assert_eq!(card.duties[0].stage, gaebu::card::Stage::Held);
+    let actor = Actor {
+        member: f.teams[0].worker_id.clone(),
+        session_id: f.teams[0].worker.session_id.clone(),
+    };
+    let error = f
+        .store
+        .transact(CLI_DEADLINE, |st| {
+            ops::duty_respond(st, now_ms(), &actor, duty, None, true, None)
+        })
+        .unwrap_err();
+    assert_eq!(error.reason, Reason::Held);
+}
+
+#[test]
+fn releasing_an_item_without_a_hold_is_refused() {
+    let f = Fixture::new();
+    let item = f.add("never held", &[]);
+    let words = "release this item, it may continue";
+    f.prompt(0, words);
+    let error = schedule::human_hold(
+        &f.store,
+        &f.teams[0].root,
+        &json!({"item":item,"evidence":words}),
+        true,
+    )
+    .unwrap_err();
+    assert_eq!(error.reason, Reason::NotFound);
+}
+
+#[test]
+fn item_hold_refuses_words_older_than_purged_history() {
+    let f = Fixture::new();
+    let item = f.add("purged history", &[]);
+    let words = "hold this item until the next review";
+    f.prompt(0, words);
+    f.store
+        .transact(CLI_DEADLINE, |st| {
+            st.root_evidence_floor = u64::MAX;
+            Ok(())
+        })
+        .unwrap();
+    let error = schedule::human_hold(
+        &f.store,
+        &f.teams[0].root,
+        &json!({"item":item,"until":"next review","evidence":words}),
+        false,
+    )
+    .unwrap_err();
+    assert_eq!(error.reason, Reason::NoUserEvidence);
+}
+
+#[test]
+fn schedule_change_is_refused_when_the_session_changed_teams_while_waiting() {
+    let f = Fixture::new();
+    let words = "hold this item until the next review";
+    let item = f.add("raced", &[]);
+    f.prompt(0, words);
+    let before = fs::read(&f.path).unwrap();
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(f.path.with_file_name("schedule.md.lock"))
+        .unwrap();
+    lock.lock().unwrap();
+    std::thread::scope(|scope| {
+        let waiting = scope.spawn(|| {
+            schedule::human_hold(
+                &f.store,
+                &f.teams[0].root,
+                &json!({"item":item,"until":"next review","evidence":words}),
+                false,
+            )
+        });
+        // Long enough for the call to have read its team and to wait for the
+        // document. A slower call only misses the race; it cannot fail here.
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        f.store
+            .transact(CLI_DEADLINE, |st| {
+                let old = authz::member_for_session(st, "root-a").unwrap().id.clone();
+                st.members.get_mut(&old).unwrap().binding.session_id = None;
+                let new = authz::member_for_session(st, "extra-b").unwrap().id.clone();
+                st.members.get_mut(&new).unwrap().binding.session_id = Some("root-a".into());
+                Ok(())
+            })
+            .unwrap();
+        lock.unlock().unwrap();
+        assert_eq!(
+            waiting.join().unwrap().unwrap_err().reason,
+            Reason::Conflict
+        );
+    });
+    assert_eq!(fs::read(&f.path).unwrap(), before);
+}
+
+#[test]
+fn refused_init_leaves_no_file() {
+    let f = Fixture::new();
+    let second = f.path.with_file_name("second.md");
+    let error = schedule::register(&f.store, &f.teams[0].root, &second, true).unwrap_err();
+    assert_eq!(error.reason, Reason::Conflict);
+    assert!(!second.exists());
+}
+
+#[test]
+fn mcp_issues_a_duty_by_title() {
+    let f = Fixture::new();
+    let title = f.store.read_current().unwrap().members[&f.teams[0].worker_id]
+        .title
+        .clone();
+    f.mcp(
+        0,
+        "duty_issue",
+        json!({"assignee":title,"spec":{"intent":"i","outcome":"o","scope":["src/**"],"decision_rights":"r","escalate_on":[],"done_criteria":"d"}}),
+    );
+    let st = f.store.read_current().unwrap();
+    assert_eq!(
+        st.duties.values().next().unwrap().assignee,
+        f.teams[0].worker_id
+    );
+}

@@ -274,6 +274,7 @@ fn same_dispatch_retry_is_idempotent_and_rejects_semantic_amendment() {
         let spec = ops::DutySpec {
             outcome: "different outcome".into(),
             scope: vec!["src/**".into()],
+            done_criteria: "tests pass".into(),
             ..Default::default()
         };
         ops::duty_amend(st, now_ms(), actor, duty, 1, spec)
@@ -291,6 +292,7 @@ fn same_dispatch_retry_is_idempotent_and_rejects_semantic_amendment() {
             ops::DutySpec {
                 outcome: "changed before cleanup".into(),
                 scope: vec!["src/**".into()],
+                done_criteria: "tests pass".into(),
                 ..Default::default()
             },
         )?;
@@ -578,6 +580,7 @@ fn hold_blocks_scheduled_execution_but_allows_independent_lease_and_cleanup() {
             ops::DutySpec {
                 outcome: "independent".into(),
                 scope: vec!["src/**".into()],
+                done_criteria: "tests pass".into(),
                 ..Default::default()
             },
         )
@@ -995,6 +998,7 @@ fn task_master_ownership_needs_a_real_accepted_superior_duty_for_leases() {
                 intent: "real delegation".into(),
                 outcome: "direct work".into(),
                 scope: vec!["src/**".into()],
+                done_criteria: "tests pass".into(),
                 ..Default::default()
             },
         )

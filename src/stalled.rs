@@ -574,8 +574,8 @@ fn key(parts: &[&str]) -> String {
     format!("{:x}", hasher.finalize())[..16].to_owned()
 }
 
-/// One line per finding, for a person reading the terminal.
-pub fn render(report: &Report) -> String {
+/// One line per finding at `now`, for a person reading the terminal.
+pub fn render(report: &Report, now: Ms) -> String {
     if report.findings.is_empty() {
         return format!(
             "[어사대] rev {} · {}분 기준 · 발견 없음\n",
@@ -593,8 +593,15 @@ pub fn render(report: &Report) -> String {
             Recipient::Member(party) => party.alias.as_str(),
             Recipient::Human => "대협",
         };
+        let team = match finding.team_name.as_str() {
+            "" => String::new(),
+            name => format!("{name} · "),
+        };
+        let waited = finding.since.map_or(String::new(), |since| {
+            format!(" · {}분째", now.saturating_sub(since) / 60_000)
+        });
         out.push_str(&format!(
-            "  {} {} — {} → {} [{}]\n",
+            "  {team}{} {} — {}{waited} → {} [{}]\n",
             kind_word(finding.kind),
             finding.subject,
             finding.detail,

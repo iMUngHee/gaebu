@@ -119,12 +119,14 @@ pub(super) fn adopt(store: &Store, caller: &Caller, args: &Input) -> Result<Valu
     };
     let (_lock, mut document) = runtime::lock_document(&path)?;
     let original = document.schedule.clone();
-    let first = if existing.is_some_and(|reg| reg.schedule_id == document.schedule.id) {
+    let words = if existing.is_some_and(|reg| reg.schedule_id == document.schedule.id) {
         None
     } else {
         args.evidence
             .as_deref()
-            .map(|quote| human_evidence(store, caller, quote, args.explicit))
+            .map(|quote| {
+                crate::evidence::Directive::read(store, &caller.session_id, quote, args.explicit)
+            })
             .transpose()?
     };
     store.transact(CLI_DEADLINE, |st| {
@@ -173,19 +175,11 @@ pub(super) fn adopt(store: &Store, caller: &Caller, args: &Input) -> Result<Valu
         {
             return Err(conflict("schedule is already registered to another team"));
         }
-        let evidence = if let Some(quote) = args.evidence.as_deref() {
-            let verified = human_evidence(store, caller, quote, args.explicit)?;
-            if first.as_ref().is_none_or(|first| {
-                first.sha256 != verified.sha256 || first.prompt_seq != verified.prompt_seq
-            }) {
-                return Err(Error::new(Reason::NoUserEvidence, "current prompt changed"));
-            }
-            // Words older than the newest purged cancellation may predate a hold
-            // that purge erased.
-            ops::require_root_evidence(st, &verified)?;
-            Some(verified)
-        } else {
-            None
+        let evidence = match (&words, &args.evidence) {
+            (Some(words), _) => Some(words.confirm(st)?),
+            // Read as already adopted, which no longer holds.
+            (None, Some(_)) => return Err(conflict("adopting team's schedule changed")),
+            (None, None) => None,
         };
         if source.is_none() && evidence.is_none() {
             return Err(Error::new(

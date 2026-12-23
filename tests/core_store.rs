@@ -860,6 +860,7 @@ fn state_v4_archives_become_segment_one() {
         &worker,
         DutySpec {
             outcome: "legacy contract".into(),
+            done_criteria: "tests pass".into(),
             ..Default::default()
         },
     )

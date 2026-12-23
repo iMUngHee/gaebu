@@ -227,14 +227,7 @@ fn call(
             )?)
             .map_err(|e| Error::new(Reason::InvalidArgument, e.to_string()));
         }
-        let member = st
-            .members
-            .values()
-            .find(|m| {
-                m.status == model::MemberStatus::Active
-                    && m.binding.state == model::BindingState::Bound
-                    && m.binding.session_id.as_deref() == Some(&caller.session_id)
-            })
+        let member = crate::authz::bound_seat(&st, &caller.session_id)
             .ok_or_else(|| Error::new(Reason::NotMember, "session has no member"))?;
         if name == "me" {
             let seen = store.session(&caller.session_id).sighting()?.last_seen;
@@ -261,7 +254,10 @@ fn call(
                 let mut spec = serde_json::from_value(args["spec"].clone())
                     .map_err(|e| Error::new(Reason::InvalidArgument, e.to_string()))?;
                 crate::evidence::attach_source(store, &actor.session_id, &mut spec)?;
-                ops::duty_issue(st, now, actor, required(args, "assignee")?, spec)
+                let team = st.members[&actor.member].team.clone();
+                let assignee =
+                    crate::authz::resolve_member(st, Some(&team), required(args, "assignee")?)?;
+                ops::duty_issue(st, now, actor, &assignee, spec)
             }
             "duty_accept" | "duty_decline" => ops::duty_respond(
                 st,

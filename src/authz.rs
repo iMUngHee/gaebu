@@ -160,7 +160,16 @@ pub fn check_actor<'a>(st: &'a State, actor: &Actor) -> Result<&'a Member> {
     }
 }
 
-/// The member bound to `session_id`, if any (any binding state).
+/// A seat that can still be acted from: its member is not dismissed and
+/// neither its bu, a bu above it nor its team is cancelled. Only live seats
+/// occupy their alias and session, so whoever sat in cancelled work can be
+/// seated again.
+pub fn live_seat(st: &State, member: &Member) -> bool {
+    member.status == MemberStatus::Active && !bu_cancelled(st, &member.bu)
+}
+
+/// The member whose binding names `session_id`, if any (any binding state).
+/// A live seat comes before a cancelled one, and that before a dismissed one.
 pub fn member_for_session<'a>(st: &'a State, session_id: &str) -> Option<&'a Member> {
     st.members
         .values()
@@ -168,9 +177,37 @@ pub fn member_for_session<'a>(st: &'a State, session_id: &str) -> Option<&'a Mem
         .min_by_key(|m| {
             (
                 m.status != MemberStatus::Active,
+                !live_seat(st, m),
                 m.binding.state != BindingState::Bound,
             )
         })
+}
+
+/// The undismissed seat `session_id` is bound to. A cancelled seat is found
+/// only when the session holds no live one: it can still be told what was
+/// cancelled, and `check_actor` refuses it.
+pub fn bound_seat<'a>(st: &'a State, session_id: &str) -> Option<&'a Member> {
+    st.members
+        .values()
+        .filter(|m| {
+            m.status == MemberStatus::Active
+                && m.binding.state == BindingState::Bound
+                && m.binding.session_id.as_deref() == Some(session_id)
+        })
+        .min_by_key(|m| !live_seat(st, m))
+}
+
+/// The undismissed seat designated for `alias`, a live one first.
+pub fn seat_for_alias<'a>(st: &'a State, alias: &str) -> Option<&'a Member> {
+    st.members
+        .values()
+        .filter(|m| m.status == MemberStatus::Active && m.binding.alias == alias)
+        .min_by_key(|m| !live_seat(st, m))
+}
+
+/// The live seat that keeps `alias` from being designated again.
+pub fn alias_holder<'a>(st: &'a State, alias: &str) -> Option<&'a Member> {
+    seat_for_alias(st, alias).filter(|m| live_seat(st, m))
 }
 
 fn valid_grant(st: &State, g: &Grant, seen: &mut BTreeSet<String>) -> bool {
@@ -241,7 +278,9 @@ pub fn resolve_member(st: &State, team: Option<&str>, reference: &str) -> Result
             None
         }
     };
-    if let Some(id) = pick(active().filter(|m| m.binding.alias == reference).collect()) {
+    let by_alias: Vec<_> = active().filter(|m| m.binding.alias == reference).collect();
+    let live = by_alias.iter().copied().filter(|m| live_seat(st, m));
+    if let Some(id) = pick(live.collect()).or_else(|| pick(by_alias)) {
         return Ok(id);
     }
     if let Some(id) = pick(active().filter(|m| m.title == reference).collect()) {

@@ -231,30 +231,33 @@ fn item_view(
             .into_iter()
             .filter(|d| d.retired.is_none())
         {
-            let state = match runtime_duty(st, schedule, item, dispatch) {
-                Ok(None) => "dispatching",
-                Err(_) => "unknown",
-                Ok(Some(duty)) => match duty.status {
-                    DutyStatus::Proposed => "awaiting_acceptance",
-                    DutyStatus::Blocked => "blocked",
-                    DutyStatus::Accepted => match crate::card::stage(
-                        st,
-                        duty,
-                        now_ms(),
-                        st.members
+            let state =
+                match runtime_duty(st, schedule, item, dispatch) {
+                    Ok(None) => "dispatching",
+                    Err(_) => "unknown",
+                    Ok(Some(duty)) if duty.status == DutyStatus::Done => "review",
+                    Ok(Some(duty)) => {
+                        let seen = st
+                            .members
                             .get(&duty.assignee)
                             .and_then(|m| m.binding.session_id.as_deref())
-                            .and_then(|id| store.last_seen(id)),
-                    ) {
-                        crate::card::Stage::Held => "held",
-                        crate::card::Stage::AwaitingAnswer => "blocked",
-                        crate::card::Stage::Vacant => "vacant",
-                        _ => "working",
-                    },
-                    DutyStatus::Done => "review",
-                    _ => "blocked",
-                },
-            };
+                            .and_then(|id| store.last_seen(id));
+                        match crate::card::stage(st, duty, now_ms(), seen) {
+                            crate::card::Stage::Held => {
+                                reasons.extend(authz::holds(st, duty).iter().map(|hold| {
+                                    format!("{} is held until: {}", duty.id, hold.until)
+                                }));
+                                "held"
+                            }
+                            crate::card::Stage::AwaitingAcceptance => "awaiting_acceptance",
+                            crate::card::Stage::Vacant => "vacant",
+                            crate::card::Stage::Working => "working",
+                            crate::card::Stage::AwaitingAnswer
+                            | crate::card::Stage::Blocked
+                            | crate::card::Stage::Ended => "blocked",
+                        }
+                    }
+                };
             states.push(state);
         }
         for candidate in [

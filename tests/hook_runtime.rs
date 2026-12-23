@@ -869,3 +869,51 @@ fn hook_pending_lookup_is_throttled_until_revision_changes() {
     assert!(f.run(Tool::Codex, raw, &pager).is_empty());
     assert_eq!(pager.0.get(), 3);
 }
+
+#[test]
+fn hook_confirms_a_new_seat_beside_a_cancelled_one() {
+    let f = Fixture::new();
+    f.seed(Tool::Codex);
+    let start = br#"{"session_id":"fixture-codex","hook_event_name":"SessionStart"}"#;
+    f.store
+        .transact(std::time::Duration::from_secs(1), |st| {
+            st.teams.get_mut("t").unwrap().status = gaebu::model::TeamStatus::Cancelled;
+            Ok(())
+        })
+        .unwrap();
+    // With no other seat the session still hears what was cancelled.
+    let output = f.run(Tool::Codex, start, &FakePager(HostStatus::Live));
+    assert!(context(&output).contains("fixture-title"));
+
+    f.store
+        .transact(std::time::Duration::from_secs(1), |st| {
+            let mut team = st.teams["t"].clone();
+            team.id = "t2".into();
+            team.name = "next-team".into();
+            team.commander = "m2".into();
+            team.root_bu = "b2".into();
+            team.status = gaebu::model::TeamStatus::Active;
+            st.teams.insert(team.id.clone(), team);
+            let mut bu = st.bus["b"].clone();
+            bu.id = "b2".into();
+            bu.team = "t2".into();
+            bu.head = "m2".into();
+            st.bus.insert(bu.id.clone(), bu);
+            let mut seat = st.members["m"].clone();
+            seat.id = "m2".into();
+            seat.team = "t2".into();
+            seat.bu = "b2".into();
+            seat.title = "next-title".into();
+            seat.binding.state = BindingState::Pending;
+            seat.binding.session_id = None;
+            st.members.insert(seat.id.clone(), seat);
+            Ok(())
+        })
+        .unwrap();
+    let output = f.run(Tool::Codex, start, &FakePager(HostStatus::Live));
+    assert!(context(&output).contains("next-title"));
+    assert_eq!(
+        f.store.read().unwrap().members["m2"].binding.state,
+        BindingState::Bound
+    );
+}

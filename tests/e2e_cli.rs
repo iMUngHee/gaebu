@@ -1869,3 +1869,20 @@ fn duty_wait_takes_exactly_one_target() {
     assert_eq!(store.read().unwrap().duties[&duty].wait, None);
     assert_eq!(gaebu(&pager, &["duty", "wait", &duty, "--clear"]), 1);
 }
+
+#[test]
+fn assign_without_an_alias_is_a_usage_error() {
+    let (_g, _dir, store) = setup();
+    let pager = FakePager::new(&[("s-gapu", "gapu")]);
+    user_says(&store, "s-gapu", FORMATION);
+    pager.as_session("s-gapu");
+    assert_eq!(appoint_gapu(&pager), 0);
+    let assign = [
+        "assign",
+        "--to",
+        "gapu",
+        "--evidence",
+        "nawi는 그 속관으로 둔다",
+    ];
+    assert_eq!(gaebu(&pager, &assign), 2);
+}

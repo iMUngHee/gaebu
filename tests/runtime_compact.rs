@@ -974,6 +974,7 @@ fn auto_threshold_and_failure_keep_committed_operation() {
                 DutySpec {
                     intent: "cancel".into(),
                     outcome: "stop".into(),
+                    done_criteria: "tests pass".into(),
                     ..Default::default()
                 },
             )?

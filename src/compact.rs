@@ -722,6 +722,7 @@ mod tests {
                         &worker,
                         DutySpec {
                             outcome: "delivered".into(),
+                            done_criteria: "tests pass".into(),
                             ..Default::default()
                         },
                     )
@@ -1054,6 +1055,7 @@ mod tests {
             &worker,
             DutySpec {
                 outcome: "deliver".into(),
+                done_criteria: "tests pass".into(),
                 ..Default::default()
             },
         )
