@@ -61,7 +61,7 @@ the state, and anything to do after upgrading.
   requested scope (f1525f7).
 - With pager 0.10 or later, binding refresh and `gaebu stalled` use the bound
   session's presence. A different session using the same alias cannot make
-  that seat vacant by exiting.
+  that seat vacant by exiting (3c8b339).
 - Schedule commands print their result before they send notices, like the
   other commands, so a slow pager cannot hide what was done (fc8702b).
 - Notices from `schedule init`, `schedule manager` and Schedule holds go out
