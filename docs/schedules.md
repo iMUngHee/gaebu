@@ -270,7 +270,9 @@ navigation, `f` attention/all filter, `r` refresh, `b` back and `h` help. The
 mod browses; agents make changes through CLI/MCP checks. Failed reads, stale
 snapshots, unknown runtime joins, missing registration and empty work are
 different states. The existing prompt band summarizes the viewer's current
-responsibility without turning unobserved work into healthy zero counts.
+responsibility without turning unobserved work into healthy zero counts. When
+questions wait for the human, in any team, their count comes first. While the
+board could not be read, no count is shown.
 
 ## Storage and limits
 

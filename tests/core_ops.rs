@@ -2240,11 +2240,14 @@ fn escalations_reroute_after_commit() {
 fn board_hides_questions_nobody_waits_for() {
     let (mut s, a, _, _) = chain();
     ops::escalate(&mut s, 30, &a, None, "ship it?").unwrap();
-    let queue = |s: &State| gaebu::board::board(s, 50, None, &|_| None).user_queue.len();
-    assert_eq!(queue(&s), 1);
+    let queue = |s: &State| gaebu::board::board(s, 50, None, &|_| None).user_queue;
+    // The human answers in the asker's session, so the row names it.
+    assert_eq!(queue(&s), ["e-21 root (test): ship it?"]);
+    ops::mark_vacant(&mut s, 35, &a.member, "pager_gone").unwrap();
+    assert_eq!(queue(&s), ["e-21 root [vacant] (test): ship it?"]);
     let team = s.teams.keys().next().unwrap().clone();
     ops::root_cancel_team(&mut s, 40, &hev("root-session", 1_001), &team).unwrap();
-    assert_eq!(queue(&s), 0);
+    assert_eq!(queue(&s), Vec::<String>::new());
 }
 
 // ----- attention budget -----

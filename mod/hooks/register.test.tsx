@@ -535,6 +535,32 @@ test('a commander uses card duties until the first board and keeps that board on
   await ui.unmount()
 })
 
+test('questions to the human lead the status line while the board is fresh', async ($, on) => {
+  let mode: 'one' | 'unknown' | 'offline' | 'none' = 'one'
+  const statuses: (string | undefined)[] = []
+  mountedWith(on, { run: argv => {
+    if (mode === 'unknown' && argv.includes('me') && argv.includes('--json')) {
+      return ran(JSON.stringify({ ...CARD, schedule: { ...SCHEDULE, manager: { ...SCHEDULE.manager, state: 'vacant' } } }))
+    }
+    if (!argv.includes('board')) return operationsRun(argv)
+    if (mode === 'offline') return ran('offline', 1)
+    return ran(JSON.stringify({ ...BOARD, token: mode, user_queue: mode === 'none' ? [] : ['e-5 gapu (gaebu): ship it?'] }))
+  }, status: text => statuses.push(text) })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  expect(statuses.at(-1)).toMatch(/^개부: [^/]+ \/ 대협 대기 1 \(전체 팀\) \/ /)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  mode = 'unknown'
+  await ui.press({ key: 'refresh' })
+  expect(statuses.at(-1)).toMatch(/^개부: [^/]+ \/ 대협 대기 1 \(전체 팀\) \/ \[UNKNOWN\]/)
+  mode = 'offline'
+  await ui.press({ key: 'refresh' })
+  expect(statuses.at(-1)).toMatch(/^개부: [^/]+ \/ \[PARTIAL\]/)
+  mode = 'none'
+  await ui.press({ key: 'refresh' })
+  expect(statuses.at(-1)).not.toMatch(/대협 대기/)
+  await ui.unmount()
+})
+
 test('movement follows displayed order and filtered refresh skips resolved rows', async ($, on) => {
   let resolved = false
   mountedWith(on, { run: argv => {

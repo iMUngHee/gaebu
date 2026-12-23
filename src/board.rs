@@ -3,7 +3,7 @@
 
 use crate::authz;
 use crate::card::{DutyView, duty_view, root_title};
-use crate::model::{EscalationStatus, Member, MemberStatus, Ms, State};
+use crate::model::{BindingState, EscalationStatus, Member, MemberStatus, Ms, State};
 use crate::schedule_view;
 use crate::stage::{Stage, presence};
 use crate::store::Store;
@@ -154,7 +154,17 @@ pub fn board(
         .filter(|e| e.to.is_none() && e.status == EscalationStatus::Open)
         .filter(|e| authz::asker_seated(st, e))
         .filter(|e| team.is_none_or(|id| e.team == id))
-        .map(|e| format!("{}: {}", e.id, e.question))
+        .map(|e| {
+            // The human replies in the asker's session, when there is one.
+            let seat = &st.members[&e.from].binding;
+            let state = match seat.state {
+                BindingState::Bound => "",
+                BindingState::Vacant => " [vacant]",
+                BindingState::Pending => " [pending]",
+            };
+            let team = st.teams.get(&e.team).map_or(e.team.as_str(), |t| &t.name);
+            format!("{} {}{state} ({team}): {}", e.id, seat.alias, e.question)
+        })
         .collect();
     let mut view = BoardView {
         rev: st.rev,

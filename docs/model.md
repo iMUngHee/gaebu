@@ -284,7 +284,7 @@ survive truncation; more holds collapse into `보류 +N`.
 Each team lists its bus (with any `hold`), and each bu lists its members with
 display name, binding (`quiet` included), open duties as duty views in stage
 order, and live leases as `<id> <key>`. MCP `board` returns the same view for the caller's
-team. Units are parent-first with `parent` and `depth`, so clients do not flatten the hierarchy. `user_queue` holds the open questions put to the human, without those whose asker's seat ended. Registered teams include their derived `schedule` view. `duty show` and MCP `duty_get` read complete contracts, including ended duties, within the requesting member's team.
+team. Units are parent-first with `parent` and `depth`, so clients do not flatten the hierarchy. `user_queue` holds the open questions put to the human as `<id> <asker's alias> (<team>): <question>`, with `[vacant]` or `[pending]` after the alias of a seat that has no session to reply in, and without those whose asker's seat ended. Registered teams include their derived `schedule` view. `duty show` and MCP `duty_get` read complete contracts, including ended duties, within the requesting member's team.
 
 `token` is a hash of the view itself without `rev`, so it changes when a stage
 changes with time alone (a seat falling quiet) and stays when a commit changes

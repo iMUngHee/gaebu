@@ -317,7 +317,8 @@ export function renderDesk(
 }
 
 export function bandSummary(card: CardView | null, board: BoardView | null, health: DeskHealth): string {
-  const line = healthLine(health, scheduleOf(card, board))
-  if (line) return line
-  return card === null ? '자리 없음' : countsText(card, board)
+  const line = healthLine(health, scheduleOf(card, board)) ?? (card === null ? '자리 없음' : countsText(card, board))
+  // Only a board just read says how many questions wait now.
+  const asked = health.phase === 'ready' ? board?.user_queue.length ?? 0 : 0
+  return asked ? `대협 대기 ${asked} (전체 팀) / ${line}` : line
 }
