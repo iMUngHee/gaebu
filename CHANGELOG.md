@@ -57,6 +57,9 @@ the state, and anything to do after upgrading.
 
 - Cards and the board show the lease id before the key. Use the id to renew,
   release or force-release that lease (b4c4908).
+- The panel's band and the status line start with how many questions wait for
+  the human in any team. The board names who asked and in which team, since
+  the human replies in that session (e2a8f12).
 - When a member lacks a required verb, `no_grant` names the verb and any
   requested scope (f1525f7).
 - With pager 0.10 or later, binding refresh and `gaebu stalled` use the bound
