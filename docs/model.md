@@ -1,8 +1,8 @@
 # Gaebu data model
 
 This is the contract for what Gaebu stores and prints. The Rust types in
-`src/model.rs`, `src/schedule.rs` and `src/card.rs` are its source of truth; this page explains
-them. The JSON in `~/.gaebu/state.json` is exactly their serde form, with
+`src/model.rs`, `src/schedule.rs`, `src/stage.rs`, `src/card.rs` and
+`src/board.rs` are its source of truth; this page explains them. The JSON in `~/.gaebu/state.json` is exactly their serde form, with
 `schema_version: 6`. Schema 1–5 files migrate on first write (see
 [Schema 6 migration](#schema-6-migration)).
 
@@ -69,7 +69,7 @@ unique among the team's active members.
   - `vacant`: the session was observed gone, the alias moved, or the seat was
     rebound.
   - "quiet" is not stored. A card shows it when a bound session has gone
-    unseen by the hook for more than 2 hours.
+    unseen by the hook for 2 hours or more.
 - **Grant**: `grantor` (none for the root grant from the user), `grantee`,
   `verbs` ⊆ {assign, amend, cancel, reassign, open, arbitrate}, `scope`
   patterns, `status`, and `evidence` for root grants. Validity is computed at
@@ -86,6 +86,14 @@ unique among the team's active members.
   explicit ones.
   The root grant keeps the appointment's evidence; every other root directive
   keeps its own in its `root_actions` entry.
+  A command retried late never undoes what the user said since. Words are
+  refused with `no_user_evidence` when they are older than the hold they would
+  lift, or than a later release, rebind, dismissal or team cancellation of the
+  same target, and when they already released a target that is held again.
+  Repeating a directive whose seat has since ended or moved, or with other
+  arguments, is refused with `conflict`. A Schedule item keeps no trace of a
+  release, so a late retry can hold an item again but cannot lift a newer
+  hold said in another prompt.
 - **Duty**: `intent`, `outcome`, `scope`, `decision_rights`, `escalate_on`,
   `done_criteria`, optional `plan_ref` and `exec_root`, `status` (`proposed`,
   `accepted`, `declined`, `blocked`, `done`, `cancelled`, `handed_off`), a

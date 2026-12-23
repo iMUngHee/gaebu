@@ -137,6 +137,8 @@ pub fn root_appoint(
     if alias.trim().is_empty() || authz::alias_holder(st, alias).is_some() {
         return refuse(Reason::Conflict, "alias already assigned or empty");
     }
+    refuse_overruled(st, ev, "dismiss", alias)?;
+    refuse_cancelled_since(st, ev, alias)?;
     let name = team.unwrap_or(alias);
     if st.teams.values().any(|t| t.name == name) {
         return refuse(Reason::Conflict, "team name already exists");
@@ -257,6 +259,8 @@ pub fn root_assign(
                 ),
             );
         }
+        refuse_overruled(st, ev, "dismiss", alias)?;
+        refuse_cancelled_since(st, ev, to_alias)?;
         let id = add_member(
             st,
             now,
@@ -390,6 +394,7 @@ pub fn root_rebind(
         }
         return Ok(out("already rebound", vec![m.id]));
     }
+    refuse_overruled(st, ev, "rebind", &m.id)?;
     newer(ev, m.created_at)?;
     let author = authz::member_for_session(st, &ev.session_id)
         .filter(|actor| actor.team == m.team)
@@ -442,16 +447,7 @@ pub fn root_hold(
             format!("bu {bu} is cancelled or closed; there is no work to hold"),
         );
     }
-    let lifted_since = st.root_actions.iter().any(|(key, action)| {
-        key.ends_with(&format!(":release:{target}"))
-            && action.evidence.as_ref().is_some_and(|e| e.at > ev.at)
-    });
-    if lifted_since {
-        return refuse(
-            Reason::NoUserEvidence,
-            format!("the human released {target} after these words; ask again to hold it"),
-        );
-    }
+    refuse_overruled(st, ev, "release", target)?;
     let hold = Hold {
         evidence: ev.clone(),
         until: until.into(),
@@ -488,12 +484,22 @@ pub fn root_release(st: &mut State, now: Ms, ev: &Evidence, target: &str) -> Res
     require_root_evidence(st, ev)?;
     let key = root_key(ev, "release", target);
     let (team, author) = hold_target(st, ev, target)?;
+    let released = st.root_actions.contains_key(&key);
     let slot = hold_slot(st, target)?;
     if let Some(hold) = slot {
+        if released {
+            return refuse(
+                Reason::NoUserEvidence,
+                format!(
+                    "these words already released {target}, and it was held again until: {}",
+                    hold.until
+                ),
+            );
+        }
         may_release(hold, ev)?;
     }
     let Some(old) = slot.take() else {
-        if st.root_actions.contains_key(&key) {
+        if released {
             return Ok(out("already released", vec![target.into()]));
         }
         return refuse(Reason::NotFound, "no hold on target");
@@ -921,7 +927,10 @@ pub fn bu_close(st: &mut State, now: Ms, actor: &Actor, bu: &str) -> Result<Outc
         .filter(|member| returning.contains(&member.id))
         .map(|member| {
             member.bu = parent.id.clone();
-            if member.id == b.head {
+            // Workers follow a head that stays behind to the parent head too.
+            if member.id == b.head
+                || (!returning.contains(&b.head) && member.superior.as_ref() == Some(&b.head))
+            {
                 member.superior = Some(parent.head.clone());
             }
             member.id.clone()
@@ -2138,6 +2147,34 @@ pub(crate) fn require_root_evidence(st: &State, ev: &Evidence) -> Result<()> {
             Reason::NoUserEvidence,
             "evidence predates purged history; restate the instruction",
         );
+    }
+    Ok(())
+}
+
+/// Refuse words older than a later directive that took `action` on `target`:
+/// a command retried late must not undo what the human said since.
+fn refuse_overruled(st: &State, ev: &Evidence, action: &str, target: &str) -> Result<()> {
+    let suffix = format!(":{action}:{target}");
+    let overruled = st.root_actions.iter().any(|(key, done)| {
+        key.ends_with(&suffix) && done.evidence.as_ref().is_some_and(|e| e.at > ev.at)
+    });
+    if overruled {
+        return refuse(
+            Reason::NoUserEvidence,
+            format!("the human ordered {action} of {target} after these words; ask again"),
+        );
+    }
+    Ok(())
+}
+
+/// Refuse words older than the cancellation of a team `alias` commanded.
+fn refuse_cancelled_since(st: &State, ev: &Evidence, alias: &str) -> Result<()> {
+    for team in st.teams.values().filter(|team| {
+        st.members
+            .get(&team.commander)
+            .is_some_and(|m| m.binding.alias == alias)
+    }) {
+        refuse_overruled(st, ev, "cancel-team", &team.id)?;
     }
     Ok(())
 }

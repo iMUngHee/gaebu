@@ -3306,16 +3306,17 @@ fn repeated_hold_never_reports_a_condition_it_did_not_set() {
 
     // Released and held again within one prompt: each applies.
     ops::root_release(&mut s, 33, &words, &duty).unwrap();
-    ops::root_hold(&mut s, 34, &words, &duty, "second review").unwrap();
-    assert_eq!(until(&s).as_deref(), Some("second review"));
-    ops::root_release(&mut s, 35, &words, &duty).unwrap();
-    assert_eq!(until(&s), None);
     assert_eq!(
-        ops::root_release(&mut s, 36, &words, &duty)
+        ops::root_release(&mut s, 33, &words, &duty)
             .unwrap()
             .summary,
         "already released"
     );
+    ops::root_hold(&mut s, 34, &words, &duty, "second review").unwrap();
+    // Those words already released it once, so releasing again is a retry.
+    let error = ops::root_release(&mut s, 35, &words, &duty).unwrap_err();
+    assert_eq!(error.reason, Reason::NoUserEvidence);
+    assert_eq!(until(&s).as_deref(), Some("second review"));
 }
 
 #[test]
@@ -3534,4 +3535,66 @@ fn amended_duty_keeps_an_outcome_and_done_criteria() {
         Reason::InvalidArgument
     );
     assert_eq!(s.duties[&duty].done_criteria, "tests pass");
+}
+
+#[test]
+fn words_older_than_a_newer_directive_on_the_same_target_are_refused() {
+    let refused = |r: Result<ops::Outcome, gaebu::Error>| {
+        assert_eq!(r.unwrap_err().reason, Reason::NoUserEvidence);
+    };
+    let mut s = State::default();
+    let boss = ops::root_appoint(&mut s, 10, &ev(10), "boss", None, "p", None)
+        .unwrap()
+        .ids[0]
+        .clone();
+    let hand = ["hand".to_string()];
+    let seat = ops::root_assign(&mut s, 11, &ev(11), &hand, "boss")
+        .unwrap()
+        .ids[0]
+        .clone();
+    // Words said at 20 whose command never committed, retried after others.
+    let late = hev("another-session", 20);
+    ops::root_rebind(&mut s, 30, &ev(30), &seat, "moved").unwrap();
+    refused(ops::root_rebind(&mut s, 31, &late, &seat, "elsewhere"));
+
+    ops::root_dismiss(&mut s, 40, &ev(40), "moved").unwrap();
+    let moved = ["moved".to_string()];
+    refused(ops::root_assign(&mut s, 41, &late, &moved, "boss"));
+
+    ops::root_cancel_team(&mut s, 50, &ev(50), "boss").unwrap();
+    refused(ops::root_appoint(
+        &mut s,
+        51,
+        &late,
+        "boss",
+        Some("again"),
+        "p",
+        None,
+    ));
+    assert!(!authz::live_seat(&s, &s.members[&boss]));
+    ops::root_appoint(&mut s, 60, &ev(60), "boss", Some("again"), "p", None).unwrap();
+}
+
+#[test]
+fn closing_a_bu_whose_head_was_replaced_reparents_its_workers() {
+    let (mut s, a, b, c) = setup();
+    let root = s_bu(&a, &s);
+    let bu = legacy_bu_below(&mut s, &root, &b.member);
+    let worker = s.members.get_mut(&c.member).unwrap();
+    worker.bu = bu.clone();
+    worker.superior = Some(b.member.clone());
+    s.bus.get_mut(&bu).unwrap().status = BuStatus::Closed;
+    // The old head's session took a seat under another alias.
+    let new = ops::member_add(&mut s, 20, &a, &root, "child-2", None)
+        .unwrap()
+        .ids[0]
+        .clone();
+    ops::confirm_binding(&mut s, 21, "child-session", Tool::Codex, "child-2").unwrap();
+    ops::bu_close(&mut s, 22, &a, &bu).unwrap();
+    assert_eq!(s.members[&b.member].bu, bu);
+    assert_eq!(s.members[&c.member].superior.as_ref(), Some(&a.member));
+    assert_eq!(
+        authz::member_for_session(&s, "child-session").unwrap().id,
+        new
+    );
 }
