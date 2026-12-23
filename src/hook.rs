@@ -1,4 +1,4 @@
-//! Hook adapter for Claude Code and Codex (Decision 15).
+//! Hook adapter for Claude Code and Codex.
 //!
 //! Always exits 0, never blocks a prompt, prints only
 //! `{"hookSpecificOutput":{"hookEventName":..,"additionalContext":..}}`

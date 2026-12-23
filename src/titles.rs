@@ -1,4 +1,4 @@
-//! Display titles (Decision 1a). Wei-dynasty general ranks, adapted — not a
+//! Display titles. Wei-dynasty general ranks, adapted — not a
 //! historical reconstruction. Titles never carry authority.
 
 use crate::model::{Member, State};

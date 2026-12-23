@@ -1,4 +1,4 @@
-//! Storage (Decision 11a). One JSON state file under an OS lock, plus
+//! Storage. One JSON state file under an OS lock, plus
 //! per-session event logs that need no global lock.
 //!
 //! Layout under the home (`GAEBU_HOME`, default `~/.gaebu`):

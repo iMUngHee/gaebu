@@ -834,7 +834,7 @@ fn undelivered_seat_notice_is_recorded() {
     assert_eq!(nawi.binding.state, BindingState::Pending);
 }
 
-// ----- holds and strength (plan gaebu-v0-2) -----
+// ----- holds and strength -----
 
 /// gapu commands, nawi accepted one duty. Returns the duty id.
 fn team_with_duty(store: &Store, pager: &FakePager) -> String {

@@ -339,7 +339,7 @@ fn card_header_names_the_bu() {
     assert!(first.contains("좌장군부"), "{first}");
 }
 
-// ----- stage table and holds on the card (plan gaebu-v0-2, Decisions 11–11b) -----
+// ----- stage table and holds on the card -----
 
 fn hold(until: &str) -> Hold {
     Hold {

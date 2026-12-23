@@ -1,6 +1,8 @@
 //! Command line. `run` returns the process exit code: 0 done, 1 refused
 //! (a typed reason is printed), 2 usage error.
 
+#![expect(clippy::print_stdout, reason = "the command line answers on stdout")]
+
 use crate::authz::{resolve_bu, resolve_member};
 use crate::error::{Error, Reason, Result};
 use crate::evidence;

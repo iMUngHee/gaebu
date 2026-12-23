@@ -10,15 +10,25 @@ readme = "README.md"
 keywords = ["agents", "claude-code", "codex", "coordination"]
 categories = ["command-line-utilities", "development-tools"]
 
-# Pure Rust only. The development host links with the GNU toolchain's
-# self-contained linker, which cannot build C code or raw-dylib import
-# libraries, so anything pulling windows-sys >= 0.60, windows-link or
-# getrandom breaks the local build. Check `cargo tree` before adding a crate.
+# Pure Rust only; `deny.toml` says why and bans what breaks it.
 [dependencies]
 clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
+
+# Reads the crate's own module paths in tests/architecture.rs.
+[dev-dependencies]
+syn = { version = "3", default-features = false, features = ["full", "parsing", "printing", "visit"] }
+
+# Warnings here, errors in `scripts/check.sh`, so work in progress still builds.
+[lints.clippy]
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+dbg_macro = "warn"
+print_stdout = "warn"
+todo = "warn"
+unused_result_ok = "warn"
 
 [profile.release]
 strip = true

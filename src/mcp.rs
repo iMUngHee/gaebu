@@ -1,4 +1,4 @@
-//! stdio MCP server (Decision 16): JSON-RPC 2.0, protocol 2025-06-18.
+//! stdio MCP server: JSON-RPC 2.0, protocol 2025-06-18.
 //! stdout carries JSON-RPC only; logs go to stderr. Root directives are not
 //! exposed here.
 

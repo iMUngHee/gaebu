@@ -1,4 +1,4 @@
-//! Caller resolution (Decision 8).
+//! Caller resolution.
 //!
 //! - hook: the host's stdin `session_id`.
 //! - CLI: `pager whoami`; only `via host` (Claude) and `via native` (Codex)

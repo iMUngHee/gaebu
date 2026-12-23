@@ -1714,7 +1714,7 @@ fn bu_form_reuses_closed_head_and_workers_with_same_grants_and_seats() {
     ops::duty_issue(&mut s, 15, &b, &c.member, spec()).unwrap();
 }
 
-// ----- human holds (plan gaebu-v0-2, Decisions 2, 5–7) -----
+// ----- human holds -----
 
 /// Root evidence quoted in `session`'s current prompt.
 fn hev(session: &str, seq: u64) -> Evidence {
@@ -1968,7 +1968,7 @@ fn lease_expiry_keeps_hold() {
     )));
 }
 
-// ----- structured escalations (plan gaebu-v0-2, Decisions 9, 9a) -----
+// ----- structured escalations -----
 
 /// a commands b, who heads a child bu that c belongs to (a → b → c).
 fn chain() -> (State, Actor, Actor, Actor) {
@@ -2173,7 +2173,7 @@ fn escalations_reroute_after_commit() {
     }
 }
 
-// ----- attention budget (plan gaebu-v0-2, Decisions 4, 13, 15) -----
+// ----- attention budget -----
 
 /// Notices a change should queue under the rule: Act → each distinct bound
 /// recipient session other than the author's own; Record → none. The seat

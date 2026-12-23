@@ -1,4 +1,4 @@
-//! Scope patterns (Decision 9). Deliberately tiny so containment is decidable:
+//! Scope patterns. Deliberately tiny so containment is decidable:
 //!
 //! - `**`            every path
 //! - `a/b/c`         exactly that path

@@ -1,4 +1,4 @@
-//! User-prompt evidence (Decisions 3 and 4).
+//! User-prompt evidence.
 //!
 //! The hook classifies each UserPromptSubmit prompt as a user prompt or an
 //! excluded one (pager pokes, cross-session wrappers, notifications). Root

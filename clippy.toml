@@ -1,0 +1,2 @@
+# Measurements in tests are read from their output.
+allow-print-in-tests = true

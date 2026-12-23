@@ -1,4 +1,4 @@
-//! Authority checks (Decisions 5, 6). Grant validity is computed at use time,
+//! Authority checks. Grant validity is computed at use time,
 //! never stored: a grant counts only while it is active, its grantor is not
 //! dismissed, the grantor's own authorizing grant is (recursively) valid and
 //! the team is not cancelled.

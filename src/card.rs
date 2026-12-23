@@ -1,4 +1,4 @@
-//! Position cards (Decision 13): what a member re-reads after compaction.
+//! Position cards: what a member re-reads after compaction.
 //!
 //! The card is small on purpose (at most `MAX_LINES` lines): who I am, who
 //! gave me authority, what I owe, who I work with, what I hold, what changed.

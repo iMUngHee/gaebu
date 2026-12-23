@@ -1,0 +1,113 @@
+# Architecture
+
+Gaebu is one Rust crate: a command line, a hook and an MCP server over the same
+rules, plus a Claude Code mod in `mod/` that calls the command line. This page
+says what each part owns and which way dependencies point. What is stored is in
+[docs/model.md](docs/model.md), what the checks do and do not protect against is
+in [docs/threat-model.md](docs/threat-model.md), and the rules for a change are
+in [CONVENTIONS.md](CONVENTIONS.md).
+
+## Layers
+
+A module may use its own layer and the ones below it, and no two modules may
+depend on each other in a circle. `tests/architecture.rs` reads this table and
+fails on an upward path, a circle or a module missing here.
+
+| Layer | Holds | Modules |
+| --- | --- | --- |
+| 1 | Values and errors, without I/O | `error`, `model`, `scope`, `titles` |
+| 2 | Rules over a `State` in memory | `authz`, `stage`, `ops` |
+| 3 | Files, processes and their formats | `store`, `archive`, `pager`, `evidence` |
+| 4 | Whole operations: lock, check, commit, deliver | `identity`, `outbox`, `command`, `compact`, `purge`, `schedule`, `stalled` |
+| 5 | What a person or an agent reads | `card`, `board`, `schedule_view` |
+| 6 | Hosts and their formats | `cli`, `mcp`, `hook` |
+
+The cut follows what each part may touch. Rules take a `State` and return a
+change, so they are tested without files. Judgement never reads its own
+display: `stalled` and the views both read `schedule::ItemState`, and only
+`schedule_view` turns it into JSON and labels.
+
+`store` calls two rules of layer 2 itself, `expire_leases` before a change and
+`reroute_escalations` after it, so no caller can commit without them.
+
+## Who owns what
+
+| Owner | State or invariant |
+| --- | --- |
+| `store` | `state.json`, its previous generation, the locks, schema migration and the session logs. `Store::transact` is the only way to change the state. |
+| `schedule` | The project's Schedule document, its lock and its archive. `schedule::transaction` wraps `transact` for a member's change, so a duty linked to an item cannot leave the item's contract. |
+| `ops` | Every change to teams, seats, duties, leases, escalations and holds. One module per concept under `src/ops/`. |
+| `authz` | Who may act, what a grant covers and which seat a session or an alias means. |
+| `stage` | Where a duty stands. `schedule::ItemStage` is the same for an item. |
+| `evidence` | Whether quoted words are the human's current ones. `Directive` checks them when read and again under the lock. |
+| `command` | The steps around a change: observe who is gone, commit, deliver notices. |
+| `outbox` | Delivery of notices left in the state, at least once. |
+| `archive` | The segment files both histories use. `compact` decides what leaves the state, `schedule::archive` what leaves a Schedule. |
+
+## Boundaries
+
+| Boundary | Where input is parsed | How to cross it |
+| --- | --- | --- |
+| Command arguments | clap types in `src/cli.rs` and `src/cli/schedule.rs` | Build the typed request and call `command::member`, `command::root` or `command::change`. |
+| MCP arguments | The schema check in `src/mcp.rs`, then serde types | The same functions. Root directives stay off MCP, because its caller cannot show the human's current prompt. |
+| Hook input | `src/hook.rs`, which must never fail the host | Record the event, confirm a pending seat, print a card. No other change. |
+| Who is calling | `identity`, from the host or pager | `Caller::may_mutate` refuses an identity taken from a flag or the environment. |
+| `state.json` and the Schedule document | `store` and `schedule::read_document`, by schema version | A newer schema is refused and never overwritten. |
+| Other sessions | `pager`, by running its command line | The `Pager` trait, so tests use a fake. Nothing reads pager's files. |
+
+Two locks exist. A Schedule lock is taken before `state.lock`, never after.
+
+## How to extend it
+
+| To add | Do this | Example |
+| --- | --- | --- |
+| A member's command | A function in the `src/ops/` module of its concept taking `&mut State` and an `Actor`; then a clap variant calling `member_op`, and an MCP tool if an agent needs it | `lease_renew` |
+| A root directive | A `root_*` function taking `&Evidence`, recorded with `root_done`; a CLI variant calling `root_op`; no MCP tool | `root_rebind` |
+| A Schedule command | A request type in `src/schedule/request.rs` and a function taking it; the CLI builds the type and MCP decodes it | `retire_attempt` |
+| A field on a card or the board | The view type in `card` or `board`, `docs/model.md`, and the parser in `mod/hooks/contracts.ts` if the panel reads it | `DutyView::hold` |
+| A stored field | `model` with a serde default when older states lack it; a schema bump and a migration in `store` when an older binary would lose it | `Duty::wait` |
+
+## Decisions
+
+- **One crate.** The layers are held by a test, not by crates. Splitting would
+  add manifests and a public API to maintain for a binary nobody links.
+- **One JSON state under one lock, no daemon.** Commands are short and rare, and
+  a file can be read and repaired by hand.
+- **The state and the Schedule are separate files.** The document belongs to the
+  project and survives the team; runtime progress is joined to it by token and
+  never written into it.
+- **`archive` and `schedule::archive` stay two modules.** They share the segment
+  files and differ in what they may delete and how they find a hole.
+- **Dependencies are pure Rust.** The development host links with a linker that
+  builds no C code and no raw-dylib import libraries.
+- **`syn` is a development dependency.** The layer test needs the paths the
+  compiler sees; a text search missed grouped imports and `super`.
+
+## Debt
+
+No layer violation is left. What still departs from the conventions:
+
+- Production code calls `unwrap` 44 times, mostly on a lookup checked just
+  before (measured with `cargo clippy --lib --bins -- -W clippy::unwrap_used`
+  on 2026-12-24).
+- A released Schedule item keeps no trace of the release, so words older than
+  it can hold the item again. It fails toward stopping work.
+
+## Open decisions
+
+Each entry waits for the maintainer. Once decided it moves to
+[Decisions](#decisions), or to the check that carries it, and leaves this list.
+
+| Decision | Evidence | Proposal |
+| --- | --- | --- |
+| Show an answer after it was given | `Escalation::answer` is stored, but `duty show` and the card print neither the question nor the answer | Print both in `duty show`, and the last answer on the card |
+| Name a lease by its key | `lease release` takes only an id, and the board and card print only keys | Accept the key when one live lease of the caller has it, and print ids |
+| Put questions to the human in the panel's band | `BoardView::user_queue` reaches the panel but not `bandSummary` | Count it first in the band |
+| Show blocked work and holds to the commander | A commander's card lists its own duties; subordinates' blocked duties appear only on the board | Add a short list of subordinate duties that need a decision |
+| Name what is missing in `no_grant` | The refusal names neither the verb nor who can grant it, and `me` prints no grants | Name the verb, the scope and the nearest holder; print own grants in `me` |
+| Descriptions and examples in `--help` | 28 subcommands have no description | Describe every subcommand, then deny a missing one in a test |
+| Which commands MCP offers | Blocking, unblocking, waiting, amending, cancelling, renewing and Schedule holds are CLI only | Add the member operations; keep root directives out |
+| Hide cancelled teams | The board lists them until they are purged | Hide them by default, with a flag to show them |
+| Tell workers when an item is held | A Schedule item's hold sends no notice, while a duty's does | Notify the item's live assignees |
+| Run the mod's tests in CI | `claude plugin test mod` needs the `claude` command, which the runners lack | Keep it in the local full tier until it is known to run without an account |
+| Replace `unwrap` on checked lookups | The count above | Return the looked-up value from the check, module by module, then deny `unwrap_used` |

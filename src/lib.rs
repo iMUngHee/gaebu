@@ -6,6 +6,8 @@
 //! See `docs/model.md` for the data contract and `docs/threat-model.md` for
 //! what the checks do and do not protect against.
 
+#![forbid(unsafe_code)]
+
 mod archive;
 pub mod authz;
 pub mod board;
