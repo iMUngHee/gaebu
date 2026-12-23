@@ -383,7 +383,7 @@ fn delegated_schedule_nested_team_hold_and_review_work_through_cli() {
         0
     );
     let st = store.read().unwrap();
-    let joined = gaebu::schedule::view(&store, &st, &master.team).unwrap();
+    let joined = gaebu::schedule_view::view(&store, &st, &master.team).unwrap();
     let item = joined["items"][0]["id"].as_str().unwrap().to_owned();
     let spec = serde_json::json!({"intent":"full CLI flow","outcome":"verified work","scope":["src/**"],"decision_rights":"implementation","escalate_on":[],"done_criteria":"review evidence"}).to_string();
     assert_eq!(
@@ -397,6 +397,25 @@ fn delegated_schedule_nested_team_hold_and_review_work_through_cli() {
         "a sibling manager cannot command the task master's worker"
     );
     pager.as_session("master-session");
+    let by_position = r#"["i","o",["src/**"],"r",[],"d",null,null,null]"#;
+    assert_eq!(
+        gaebu(
+            &pager,
+            &[
+                "schedule",
+                "dispatch",
+                &item,
+                "--key",
+                "core",
+                "--to",
+                "worker",
+                "--spec",
+                by_position
+            ]
+        ),
+        1,
+        "a brief is an object with named fields"
+    );
     assert_eq!(
         gaebu(
             &pager,
@@ -446,7 +465,7 @@ fn delegated_schedule_nested_team_hold_and_review_work_through_cli() {
         0
     );
     let st = store.read().unwrap();
-    let joined = gaebu::schedule::view(&store, &st, &master.team).unwrap();
+    let joined = gaebu::schedule_view::view(&store, &st, &master.team).unwrap();
     assert_eq!(joined["items"][0]["stage"], "review");
     pager.as_session("manager-session");
     assert_eq!(
@@ -472,7 +491,7 @@ fn delegated_schedule_nested_team_hold_and_review_work_through_cli() {
     );
     let st = store.read().unwrap();
     assert_eq!(
-        gaebu::schedule::view(&store, &st, &master.team).unwrap()["items"],
+        gaebu::schedule_view::view(&store, &st, &master.team).unwrap()["items"],
         serde_json::json!([])
     );
     let mut card = gaebu::card::build(&st, &master.id, now_ms(), Some(now_ms())).unwrap();
@@ -681,7 +700,7 @@ fn claimed_notice_is_retried_after_a_stale_claim_and_not_lost() {
             Ok(())
         })
         .unwrap();
-    gaebu::cli::flush_outbox(&store, &pager);
+    gaebu::outbox::flush(&store, &pager);
     let sent: Vec<String> = pager
         .sent
         .borrow()
@@ -819,7 +838,7 @@ fn undelivered_seat_notice_is_recorded() {
     assert_eq!(st.outbox[0].target, "nawi");
     assert_eq!(st.outbox[0].attempts, 1);
     for _ in 0..9 {
-        gaebu::cli::flush_outbox(&store, &pager);
+        gaebu::outbox::flush(&store, &pager);
     }
     let st = store.read().unwrap();
     assert!(st.outbox.is_empty());
@@ -834,7 +853,7 @@ fn undelivered_seat_notice_is_recorded() {
     assert_eq!(nawi.binding.state, BindingState::Pending);
 }
 
-// ----- holds and strength (plan gaebu-v0-2) -----
+// ----- holds and strength -----
 
 /// gapu commands, nawi accepted one duty. Returns the duty id.
 fn team_with_duty(store: &Store, pager: &FakePager) -> String {
@@ -1188,7 +1207,7 @@ fn source_from_other_session_refused() {
     assert_eq!(store.read().unwrap().duties[&lint.id].source, lint.source);
 }
 
-fn mcp_board(store: &Store, pager: &FakePager, thread: &str) -> gaebu::card::BoardView {
+fn mcp_board(store: &Store, pager: &FakePager, thread: &str) -> gaebu::board::BoardView {
     let input = format!(
         "{}\n",
         serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
@@ -1202,7 +1221,7 @@ fn mcp_board(store: &Store, pager: &FakePager, thread: &str) -> gaebu::card::Boa
 }
 
 /// Stage of every duty in a board view.
-fn board_stages(v: &gaebu::card::BoardView) -> Vec<(String, gaebu::card::Stage)> {
+fn board_stages(v: &gaebu::board::BoardView) -> Vec<(String, gaebu::stage::Stage)> {
     let mut out: Vec<_> = v
         .teams
         .iter()
@@ -1286,11 +1305,11 @@ fn board_and_card_agree_on_stage() {
             .map(|d| (d.id.clone(), d.stage))
             .collect();
         from_card.sort();
-        let cli = gaebu::card::board(&st, now, None, &|sid| store.last_seen(sid));
+        let cli = gaebu::board::board(&st, now, None, &|sid| store.last_seen(sid));
         let mcp = mcp_board(&store, &pager, "s-gapu");
         assert_eq!(board_stages(&cli), from_card, "quiet={quiet}");
         assert_eq!(board_stages(&mcp), from_card, "quiet={quiet}");
-        use gaebu::card::Stage;
+        use gaebu::stage::Stage;
         let worked = if quiet { Stage::Vacant } else { Stage::Working };
         assert!(
             from_card.contains(&(ids[2].clone(), worked)),
@@ -1312,10 +1331,10 @@ fn board_since_detects_quiet_transition() {
         .update_sighting(|s| s.last_seen = Some(gaebu::model::now_ms()))
         .unwrap();
     let st = store.read().unwrap();
-    let before = gaebu::card::board(&st, gaebu::model::now_ms(), None, &|sid| {
+    let before = gaebu::board::board(&st, gaebu::model::now_ms(), None, &|sid| {
         store.last_seen(sid)
     });
-    let again = gaebu::card::board(&st, gaebu::model::now_ms(), None, &|sid| {
+    let again = gaebu::board::board(&st, gaebu::model::now_ms(), None, &|sid| {
         store.last_seen(sid)
     });
     assert_eq!(before.token, again.token, "nothing changed: same token");
@@ -1327,7 +1346,7 @@ fn board_since_detects_quiet_transition() {
         })
         .unwrap();
     let st = store.read().unwrap();
-    let committed = gaebu::card::board(&st, gaebu::model::now_ms(), None, &|sid| {
+    let committed = gaebu::board::board(&st, gaebu::model::now_ms(), None, &|sid| {
         store.last_seen(sid)
     });
     assert_ne!(committed.rev, before.rev);
@@ -1342,7 +1361,7 @@ fn board_since_detects_quiet_transition() {
         .update_sighting(|s| s.last_seen = Some(gaebu::model::now_ms() - 3 * 3_600_000))
         .unwrap();
     let st = store.read().unwrap();
-    let after = gaebu::card::board(&st, gaebu::model::now_ms(), None, &|sid| {
+    let after = gaebu::board::board(&st, gaebu::model::now_ms(), None, &|sid| {
         store.last_seen(sid)
     });
     assert_eq!(after.rev, before.rev);
@@ -1352,7 +1371,9 @@ fn board_since_detects_quiet_transition() {
     );
     let stages = board_stages(&after);
     assert!(
-        stages.iter().all(|(_, s)| *s == gaebu::card::Stage::Vacant),
+        stages
+            .iter()
+            .all(|(_, s)| *s == gaebu::stage::Stage::Vacant),
         "{stages:?}"
     );
     // The CLI answers `unchanged` only for the current token.
@@ -1680,9 +1701,9 @@ fn notice_carries_event_and_kind() {
 
     // pager refuses the first attempt; the retry names the same event.
     pager.refuse.set(true);
-    gaebu::cli::flush_outbox(&store, &pager);
+    gaebu::outbox::flush(&store, &pager);
     pager.refuse.set(false);
-    gaebu::cli::flush_outbox(&store, &pager);
+    gaebu::outbox::flush(&store, &pager);
     let attempts = pager.attempts.borrow().clone();
     assert_eq!(attempts.len(), 2);
     assert_eq!(attempts[0], attempts[1]);
@@ -1695,7 +1716,7 @@ fn notice_carries_event_and_kind() {
     // The same notice without its kind, as an older binary would leave it,
     // is a different event: pager refuses one event sent with two kinds.
     queue_notice(&store, "n-stop", NoticeKind::Update);
-    gaebu::cli::flush_outbox(&store, &pager);
+    gaebu::outbox::flush(&store, &pager);
     let (resent, kind) = pager.attempts.borrow().last().unwrap().clone();
     assert_eq!(kind, NoticeKind::Update);
     assert_ne!(&resent, event);
@@ -1868,4 +1889,21 @@ fn duty_wait_takes_exactly_one_target() {
     assert_eq!(gaebu(&pager, &["duty", "wait", &duty, "--clear"]), 0);
     assert_eq!(store.read().unwrap().duties[&duty].wait, None);
     assert_eq!(gaebu(&pager, &["duty", "wait", &duty, "--clear"]), 1);
+}
+
+#[test]
+fn assign_without_an_alias_is_a_usage_error() {
+    let (_g, _dir, store) = setup();
+    let pager = FakePager::new(&[("s-gapu", "gapu")]);
+    user_says(&store, "s-gapu", FORMATION);
+    pager.as_session("s-gapu");
+    assert_eq!(appoint_gapu(&pager), 0);
+    let assign = [
+        "assign",
+        "--to",
+        "gapu",
+        "--evidence",
+        "nawi는 그 속관으로 둔다",
+    ];
+    assert_eq!(gaebu(&pager, &assign), 2);
 }

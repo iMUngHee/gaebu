@@ -1,20 +1,19 @@
-//! Position cards (Decision 13): what a member re-reads after compaction.
+//! Position cards: what a member re-reads after compaction.
 //!
 //! The card is small on purpose (at most `MAX_LINES` lines): who I am, who
 //! gave me authority, what I owe, who I work with, what I hold, what changed.
 //! Everything else is a `gaebu board` query away.
 
 use crate::model::{
-    BindingState, BuStatus, Duty, DutyStatus, EscalationStatus, Member, MemberStatus, Ms, State,
-    Strength, TeamStatus,
+    BuStatus, Duty, DutyStatus, EscalationStatus, Member, MemberStatus, Ms, State, Strength,
+    TeamStatus,
 };
+use crate::stage::{Stage, presence, stage};
+use crate::titles::display;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 pub const MAX_LINES: usize = 12;
-
-/// A bound session unseen by the hook for this long (or longer) is quiet.
-pub const QUIET_AFTER_MS: Ms = 2 * 60 * 60 * 1000;
 
 /// JSON form of `gaebu me --json`; `docs/model.md` fixes these fields.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -39,85 +38,6 @@ pub struct Card {
     pub schedule: Option<serde_json::Value>,
     /// sha256 of the text form; used to decide full vs one-line injection.
     pub hash: String,
-}
-
-/// Where a duty stands, decided by the first matching row (plan gaebu-v0-2,
-/// Decision 11). The card, `gaebu board` and MCP `me`/`board` all read it
-/// from `duty_view`, so they never disagree.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Stage {
-    /// 1. Done, declined, cancelled, handed off, or its bu is cancelled.
-    Ended,
-    /// 2. A human hold covers it.
-    Held,
-    /// 3. Its assignee has an open escalation on it.
-    AwaitingAnswer,
-    /// 4. Proposed, not yet accepted.
-    AwaitingAcceptance,
-    /// 5. Blocked.
-    Blocked,
-    /// 6. Accepted, but the assignee's seat cannot answer (vacant, pending
-    ///    or quiet).
-    Vacant,
-    /// 7. Accepted and being worked.
-    Working,
-}
-
-impl Stage {
-    pub fn label(self) -> &'static str {
-        match self {
-            Stage::Ended => "종료",
-            Stage::Held => "보류",
-            Stage::AwaitingAnswer => "답변 대기",
-            Stage::AwaitingAcceptance => "수락 대기",
-            Stage::Blocked => "막힘",
-            Stage::Vacant => "자리 빔",
-            Stage::Working => "진행",
-        }
-    }
-    /// Panel order: what needs a person first, ended last.
-    pub fn rank(self) -> u8 {
-        match self {
-            Stage::Held => 0,
-            Stage::AwaitingAnswer => 1,
-            Stage::AwaitingAcceptance => 2,
-            Stage::Blocked => 3,
-            Stage::Vacant => 4,
-            Stage::Working => 5,
-            Stage::Ended => 6,
-        }
-    }
-}
-
-/// The stage of `duty`; `assignee_seen` is the assignee session's last hook
-/// sighting, when known.
-pub fn stage(st: &State, duty: &Duty, now: Ms, assignee_seen: Option<Ms>) -> Stage {
-    if !matches!(
-        duty.status,
-        DutyStatus::Proposed | DutyStatus::Accepted | DutyStatus::Blocked
-    ) || crate::authz::bu_cancelled(st, &duty.bu)
-    {
-        return Stage::Ended;
-    }
-    if !crate::authz::holds(st, duty).is_empty() {
-        return Stage::Held;
-    }
-    if st.escalations.values().any(|e| {
-        e.status == EscalationStatus::Open
-            && e.from == duty.assignee
-            && e.duty.as_deref() == Some(&duty.id)
-    }) {
-        return Stage::AwaitingAnswer;
-    }
-    match duty.status {
-        DutyStatus::Proposed => Stage::AwaitingAcceptance,
-        DutyStatus::Blocked => Stage::Blocked,
-        _ => match st.members.get(&duty.assignee) {
-            Some(m) if binding_word(st, m, now, assignee_seen) == "bound" => Stage::Working,
-            _ => Stage::Vacant,
-        },
-    }
 }
 
 /// One duty as every view shows it.
@@ -163,7 +83,7 @@ pub fn duty_view(st: &State, duty: &Duty, now: Ms, assignee_seen: Option<Ms>) ->
     });
     DutyView {
         id: duty.id.clone(),
-        status: status_word(duty.status).into(),
+        status: duty.status.word().into(),
         stage,
         stage_label: stage.label().into(),
         outcome: duty.outcome.clone(),
@@ -185,59 +105,6 @@ pub fn duty_view(st: &State, duty: &Duty, now: Ms, assignee_seen: Option<Ms>) ->
             .get(&duty.bu)
             .map(|b| b.name.clone())
             .unwrap_or_else(|| duty.bu.clone()),
-    }
-}
-
-/// Full contracts, including ended duties, remain recoverable by team members.
-pub fn full_duty<'a>(st: &'a State, session: &str, duty: &str) -> crate::Result<&'a Duty> {
-    let member = crate::authz::member_for_session(st, session)
-        .ok_or_else(|| crate::Error::new(crate::Reason::NotMember, "session has no active seat"))?;
-    let duty = st
-        .duties
-        .get(duty)
-        .ok_or_else(|| crate::Error::new(crate::Reason::NotFound, "duty not found"))?;
-    if member.team != duty.team && !crate::schedule::predecessor_duty(st, &member.team, duty) {
-        return Err(crate::Error::new(
-            crate::Reason::NoGrant,
-            "duty belongs to another team",
-        ));
-    }
-    Ok(duty)
-}
-
-/// Display name of a member: "<bu> 속관 <title> <alias>" or, for heads and
-/// the commander, "<title> <alias>".
-pub fn display(st: &State, m: &Member) -> String {
-    let is_head = st.bus.get(&m.bu).map(|b| b.head == m.id).unwrap_or(false);
-    if is_head {
-        format!("{} {}", m.title, m.binding.alias)
-    } else {
-        let bu = st.bus.get(&m.bu).map(|b| b.name.as_str()).unwrap_or("?");
-        format!("{bu} 속관 {} {}", m.title, m.binding.alias)
-    }
-}
-
-pub(crate) fn status_word(s: DutyStatus) -> &'static str {
-    match s {
-        DutyStatus::Proposed => "proposed",
-        DutyStatus::Accepted => "accepted",
-        DutyStatus::Declined => "declined",
-        DutyStatus::Blocked => "blocked",
-        DutyStatus::Done => "done",
-        DutyStatus::Cancelled => "cancelled",
-        DutyStatus::HandedOff => "handed_off",
-    }
-}
-
-fn binding_word(st: &State, m: &Member, now: Ms, last_seen: Option<Ms>) -> String {
-    let _ = st;
-    match m.binding.state {
-        BindingState::Pending => "pending".into(),
-        BindingState::Vacant => "vacant".into(),
-        BindingState::Bound => match last_seen {
-            Some(t) if now.saturating_sub(t) >= QUIET_AFTER_MS => "quiet".into(),
-            _ => "bound".into(),
-        },
     }
 }
 
@@ -322,7 +189,6 @@ pub fn build(st: &State, member: &str, now: Ms, last_seen: Option<Ms>) -> Option
         .values()
         .filter(|l| l.holder == m.id && l.expires_at > now)
         // No countdown here: the card hash must not change every minute.
-        // `gaebu board` shows expiry.
         .map(|l| format!("{} {:?}", l.key, l.mode).to_lowercase())
         .collect();
 
@@ -375,7 +241,7 @@ pub fn build(st: &State, member: &str, now: Ms, last_seen: Option<Ms>) -> Option
         title: m.title.clone(),
         team: team.name.clone(),
         bu: bu.name.clone(),
-        binding: binding_word(st, m, now, last_seen),
+        binding: presence(m, now, last_seen).word().into(),
         chain,
         superior,
         duties,
@@ -401,7 +267,7 @@ pub fn enrich(store: &crate::store::Store, st: &State, card: &mut Card) {
     let Some(registration) = st.schedules.get(&member.team) else {
         return;
     };
-    let mut view = crate::schedule::view(store, st, &member.team).unwrap_or_else(|e| {
+    let mut view = crate::schedule_view::view(store, st, &member.team).unwrap_or_else(|e| {
         serde_json::json!({"registered": true, "state": "error", "error": e.message, "reason": e.reason})
     });
     let manager = registration
@@ -608,182 +474,4 @@ pub fn one_line(card: &Card) -> String {
         card.duties.len(),
         card.rev
     )
-}
-
-// ----- 명부 (board), shared by the CLI and MCP -----
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct BoardView {
-    pub rev: u64,
-    /// sha256 prefix of this view without the token or `rev`: `board --since`
-    /// compares it, so a stage that changes with time alone (quiet) is still
-    /// noticed and a commit that changes nothing shown is not.
-    pub token: String,
-    pub teams: Vec<BoardTeam>,
-    pub user_queue: Vec<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct BoardTeam {
-    pub id: String,
-    pub name: String,
-    pub status: String,
-    pub commander: String,
-    pub bus: Vec<BoardBu>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub schedule: Option<serde_json::Value>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct BoardBu {
-    pub id: String,
-    pub name: String,
-    pub status: String,
-    pub head: String,
-    pub parent: Option<String>,
-    pub depth: usize,
-    #[serde(default)]
-    pub hold: Option<String>,
-    pub members: Vec<BoardMember>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct BoardMember {
-    pub id: String,
-    pub display: String,
-    pub alias: String,
-    pub title: String,
-    pub binding: String,
-    /// Open duties in panel order (by stage).
-    pub duties: Vec<DutyView>,
-    pub leases: Vec<String>,
-}
-
-/// The roster of `teams` (all when `None`). `seen` gives a session's last
-/// hook sighting.
-pub fn board(
-    st: &State,
-    now: Ms,
-    team: Option<&str>,
-    seen: &dyn Fn(&str) -> Option<Ms>,
-) -> BoardView {
-    let seen_of = |m: &Member| m.binding.session_id.as_deref().and_then(seen);
-    let mut teams: Vec<BoardTeam> = st
-        .teams
-        .values()
-        .filter(|t| team.is_none_or(|id| t.id == id))
-        .map(|t| BoardTeam {
-            id: t.id.clone(),
-            name: t.name.clone(),
-            status: format!("{:?}", t.status).to_lowercase(),
-            commander: st
-                .members
-                .get(&t.commander)
-                .map(|m| format!("{}을 받은 {}", root_title(st, &t.commander), display(st, m)))
-                .unwrap_or_default(),
-            schedule: None,
-            bus: st
-                .bus
-                .values()
-                .filter(|b| b.team == t.id)
-                .map(|b| BoardBu {
-                    id: b.id.clone(),
-                    name: b.name.clone(),
-                    status: format!("{:?}", b.status).to_lowercase(),
-                    head: st
-                        .members
-                        .get(&b.head)
-                        .map(|m| display(st, m))
-                        .unwrap_or_default(),
-                    parent: b.parent.clone(),
-                    depth: 0,
-                    hold: b.hold.as_ref().map(|h| h.until.clone()),
-                    members: st
-                        .members
-                        .values()
-                        .filter(|m| m.bu == b.id && m.status == MemberStatus::Active)
-                        .map(|m| {
-                            let mut duties: Vec<DutyView> = st
-                                .duties
-                                .values()
-                                .filter(|d| d.assignee == m.id)
-                                .map(|d| duty_view(st, d, now, seen_of(m)))
-                                .filter(|d| d.stage != Stage::Ended)
-                                .collect();
-                            duties.sort_by_key(|d| d.stage.rank());
-                            BoardMember {
-                                id: m.id.clone(),
-                                display: display(st, m),
-                                alias: m.binding.alias.clone(),
-                                title: m.title.clone(),
-                                binding: binding_word(st, m, now, seen_of(m)),
-                                duties,
-                                leases: st
-                                    .leases
-                                    .values()
-                                    .filter(|l| l.holder == m.id && l.expires_at > now)
-                                    .map(|l| l.key.clone())
-                                    .collect(),
-                            }
-                        })
-                        .collect(),
-                })
-                .collect(),
-        })
-        .collect();
-    for team in &mut teams {
-        let mut paths = std::collections::BTreeMap::new();
-        for bu in &mut team.bus {
-            let mut path = vec![bu.id.clone()];
-            let mut parent = bu.parent.as_ref();
-            while let Some(id) = parent {
-                if path.contains(id) || path.len() > st.bus.len() {
-                    break;
-                }
-                path.push(id.clone());
-                parent = st.bus.get(id).and_then(|b| b.parent.as_ref());
-            }
-            bu.depth = path.len().saturating_sub(1);
-            path.reverse();
-            paths.insert(bu.id.clone(), path);
-        }
-        team.bus.sort_by_key(|bu| paths[&bu.id].clone());
-    }
-    let user_queue = st
-        .escalations
-        .values()
-        .filter(|e| e.to.is_none() && e.status == EscalationStatus::Open)
-        .filter(|e| team.is_none_or(|id| e.team == id))
-        .map(|e| format!("{}: {}", e.id, e.question))
-        .collect();
-    let mut view = BoardView {
-        rev: st.rev,
-        token: String::new(),
-        teams,
-        user_queue,
-    };
-    // Hash what is shown, not the revision: commits that change nothing on
-    // the board keep the token.
-    refresh_board_token(&mut view);
-    view
-}
-
-pub fn enrich_board(store: &crate::store::Store, st: &State, view: &mut BoardView) {
-    for team in &mut view.teams {
-        if st.schedules.contains_key(&team.id) {
-            team.schedule = Some(crate::schedule::view(store, st, &team.id).unwrap_or_else(|e| {
-                serde_json::json!({"registered": true, "state": "error", "error": e.message, "reason": e.reason})
-            }));
-        }
-    }
-    refresh_board_token(view);
-}
-
-fn refresh_board_token(view: &mut BoardView) {
-    let rev = view.rev;
-    view.rev = 0;
-    view.token.clear();
-    let bytes = serde_json::to_vec(&view).unwrap_or_default();
-    view.token = format!("{:x}", Sha256::digest(&bytes))[..16].to_owned();
-    view.rev = rev;
 }

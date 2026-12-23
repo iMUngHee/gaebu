@@ -818,6 +818,8 @@ fn mcp_mutation_refuses_when_refresh_fails() {
     let error: Value =
         serde_json::from_str(reply["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(error["reason"], "busy");
+    let message = error["message"].as_str().unwrap();
+    assert!(message.starts_with("binding refresh failed: "), "{message}");
     assert!(f.store.read().unwrap().records.is_empty());
 }
 
@@ -868,4 +870,115 @@ fn hook_pending_lookup_is_throttled_until_revision_changes() {
         .unwrap();
     assert!(f.run(Tool::Codex, raw, &pager).is_empty());
     assert_eq!(pager.0.get(), 3);
+}
+
+#[test]
+fn hook_confirms_a_new_seat_beside_a_cancelled_one() {
+    let f = Fixture::new();
+    f.seed(Tool::Codex);
+    let start = br#"{"session_id":"fixture-codex","hook_event_name":"SessionStart"}"#;
+    f.store
+        .transact(std::time::Duration::from_secs(1), |st| {
+            st.teams.get_mut("t").unwrap().status = gaebu::model::TeamStatus::Cancelled;
+            Ok(())
+        })
+        .unwrap();
+    // With no other seat the session still hears what was cancelled.
+    let output = f.run(Tool::Codex, start, &FakePager(HostStatus::Live));
+    assert!(context(&output).contains("fixture-title"));
+
+    f.store
+        .transact(std::time::Duration::from_secs(1), |st| {
+            let mut team = st.teams["t"].clone();
+            team.id = "t2".into();
+            team.name = "next-team".into();
+            team.commander = "m2".into();
+            team.root_bu = "b2".into();
+            team.status = gaebu::model::TeamStatus::Active;
+            st.teams.insert(team.id.clone(), team);
+            let mut bu = st.bus["b"].clone();
+            bu.id = "b2".into();
+            bu.team = "t2".into();
+            bu.head = "m2".into();
+            st.bus.insert(bu.id.clone(), bu);
+            let mut seat = st.members["m"].clone();
+            seat.id = "m2".into();
+            seat.team = "t2".into();
+            seat.bu = "b2".into();
+            seat.title = "next-title".into();
+            seat.binding.state = BindingState::Pending;
+            seat.binding.session_id = None;
+            st.members.insert(seat.id.clone(), seat);
+            Ok(())
+        })
+        .unwrap();
+    let output = f.run(Tool::Codex, start, &FakePager(HostStatus::Live));
+    assert!(context(&output).contains("next-title"));
+    assert_eq!(
+        f.store.read().unwrap().members["m2"].binding.state,
+        BindingState::Bound
+    );
+}
+
+#[test]
+fn hook_keeps_a_cancelled_seat_card_when_pager_fails() {
+    struct Failing(&'static str);
+    impl Pager for Failing {
+        fn whoami(&self, _: Option<&str>) -> Result<WhoAmI> {
+            if self.0.is_empty() {
+                return Err(gaebu::Error::new(gaebu::Reason::Busy, "pager is down"));
+            }
+            Ok(WhoAmI {
+                session_id: self.0.into(),
+                via: "native".into(),
+                alias: Some("bepo".into()),
+                tool: None,
+            })
+        }
+        fn hosts(&self) -> Result<gaebu::pager::Hosts> {
+            Ok(gaebu::pager::Hosts::all(HostStatus::Live))
+        }
+        fn send(&self, _: &gaebu::pager::Message<'_>) -> Result<()> {
+            panic!("hook must not send notices")
+        }
+    }
+    let f = Fixture::new();
+    f.seed(Tool::Codex);
+    f.store
+        .transact(std::time::Duration::from_secs(1), |st| {
+            st.teams.get_mut("t").unwrap().status = gaebu::model::TeamStatus::Cancelled;
+            let mut team = st.teams["t"].clone();
+            team.id = "t2".into();
+            team.name = "other-team".into();
+            team.commander = "m2".into();
+            team.root_bu = "b2".into();
+            team.status = gaebu::model::TeamStatus::Active;
+            st.teams.insert(team.id.clone(), team);
+            let mut bu = st.bus["b"].clone();
+            bu.id = "b2".into();
+            bu.team = "t2".into();
+            bu.head = "m2".into();
+            st.bus.insert(bu.id.clone(), bu);
+            let mut seat = st.members["m"].clone();
+            seat.id = "m2".into();
+            seat.team = "t2".into();
+            seat.bu = "b2".into();
+            seat.binding.state = BindingState::Pending;
+            seat.binding.session_id = None;
+            st.members.insert(seat.id.clone(), seat);
+            Ok(())
+        })
+        .unwrap();
+    for answer in ["", "someone-else"] {
+        f.store
+            .session("fixture-codex")
+            .update_sighting(|s| s.pending_checked_at = None)
+            .unwrap();
+        let output = f.run(
+            Tool::Codex,
+            br#"{"session_id":"fixture-codex","hook_event_name":"SessionStart"}"#,
+            &Failing(answer),
+        );
+        assert!(context(&output).contains("fixture-title"), "{answer}");
+    }
 }

@@ -1,4 +1,4 @@
-//! Caller resolution (Decision 8).
+//! Caller resolution.
 //!
 //! - hook: the host's stdin `session_id`.
 //! - CLI: `pager whoami`; only `via host` (Claude) and `via native` (Codex)
@@ -105,14 +105,7 @@ pub fn actor(st: &State, caller: &Caller) -> Result<Actor> {
             "pager flag/env identities are read-only",
         ));
     }
-    let member = st
-        .members
-        .values()
-        .find(|m| {
-            m.status == MemberStatus::Active
-                && m.binding.state == crate::model::BindingState::Bound
-                && m.binding.session_id.as_deref() == Some(&caller.session_id)
-        })
+    let member = crate::authz::bound_seat(st, &caller.session_id)
         .ok_or_else(|| Error::new(Reason::NotMember, "session has no active member"))?;
     let actor = Actor {
         member: member.id.clone(),

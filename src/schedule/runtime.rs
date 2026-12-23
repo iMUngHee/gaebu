@@ -1,4 +1,3 @@
-use super::commands::Input;
 use super::*;
 use crate::{
     authz,
@@ -40,30 +39,69 @@ pub fn register(store: &Store, caller: &Caller, path: &Path, create: bool) -> Re
     } else {
         return Err(Error::new(Reason::NotFound, "schedule file does not exist"));
     };
+    // Checked before a new file is written, so a refusal leaves none behind,
+    // and again where the registration commits.
+    registrable(store, &store.read_current()?, &team, &path, &document)?;
     if !path.exists() {
         document.save(&path, Instant::now() + CLI_DEADLINE)?;
     }
-    store.transact(CLI_DEADLINE,|st| {
-        let actor=identity::actor(st,caller)?;
-        commander(st,&actor,&team)?;
-        if let Some(reg)=st.schedules.get(&team)
-            && (reg.path != path.to_string_lossy() || reg.schedule_id!=document.schedule.id) {
-                return Err(conflict("team already has a canonical schedule; preserve its registration"));
-        }
-        if st.schedules.iter().any(|(id,reg)|id!=&team && (reg.schedule_id==document.schedule.id || reg.path==path.to_string_lossy())) {
-            return Err(conflict("schedule is already registered to another team"));
-        }
-        if !st.schedules.contains_key(&team) {
-            refuse_runtime_home(store,&path)?;
-            if !document.schedule.items.is_empty() || !document.schedule.retired.is_empty()
-                || document.schedule.archive.as_ref().is_some_and(|head|head.expired_rows>0 || head.retained_rows()>0) {
-                return Err(conflict("nonempty Schedule requires schedule adopt --path <file> --evidence <words>"));
-            }
-        }
-        st.schedules.entry(team.clone()).or_insert(ScheduleRegistration {schedule_id:document.schedule.id.clone(),path:path.to_string_lossy().into_owned(),manager:None,offer:None,predecessors:Default::default()});
+    store.transact(CLI_DEADLINE, |st| {
+        let actor = identity::actor(st, caller)?;
+        commander(st, &actor, &team)?;
+        registrable(store, st, &team, &path, &document)?;
+        st.schedules
+            .entry(team.clone())
+            .or_insert(ScheduleRegistration {
+                schedule_id: document.schedule.id.clone(),
+                path: path.to_string_lossy().into_owned(),
+                manager: None,
+                offer: None,
+                predecessors: Default::default(),
+            });
         Ok(json!({"registered":true,"schedule_id":document.schedule.id,"path":path,"revision":document.schedule.revision}))
     })
 }
+
+/// Refuse a registration that would replace the team's own, take another
+/// team's document, or adopt existing work without the human's words.
+fn registrable(
+    store: &Store,
+    st: &State,
+    team: &str,
+    path: &Path,
+    document: &Document,
+) -> Result<()> {
+    let schedule = &document.schedule;
+    let same_path = |reg: &ScheduleRegistration| reg.path == path.to_string_lossy();
+    if let Some(reg) = st.schedules.get(team) {
+        return if same_path(reg) && reg.schedule_id == schedule.id {
+            Ok(())
+        } else {
+            Err(conflict(
+                "team already has a canonical schedule; preserve its registration",
+            ))
+        };
+    }
+    if st
+        .schedules
+        .values()
+        .any(|reg| reg.schedule_id == schedule.id || same_path(reg))
+    {
+        return Err(conflict("schedule is already registered to another team"));
+    }
+    refuse_runtime_home(store, path)?;
+    let has_history = schedule
+        .archive
+        .as_ref()
+        .is_some_and(|head| head.expired_rows > 0 || head.retained_rows() > 0);
+    if !schedule.items.is_empty() || !schedule.retired.is_empty() || has_history {
+        return Err(conflict(
+            "nonempty Schedule requires schedule adopt --path <file> --evidence <words>",
+        ));
+    }
+    Ok(())
+}
+
 pub(super) fn refuse_runtime_home(store: &Store, path: &Path) -> Result<()> {
     if path.starts_with(store::canonical_path(store.home())?) {
         return Err(invalid(
@@ -84,15 +122,9 @@ pub fn set_manager(
     quote: &str,
     explicit: bool,
 ) -> Result<Value> {
-    let first = super::human_evidence(store, caller, quote, explicit)?;
+    let words = crate::evidence::Directive::read(store, &caller.session_id, quote, explicit)?;
     store.transact(CLI_DEADLINE, |st| {
-        // Checked again under the lock, so a Stop or a later prompt recorded
-        // while waiting still wins.
-        let evidence = super::human_evidence(store, caller, quote, explicit)?;
-        if evidence.sha256 != first.sha256 || evidence.prompt_seq != first.prompt_seq {
-            return Err(Error::new(Reason::NoUserEvidence, "current prompt changed"));
-        }
-        ops::require_root_evidence(st, &evidence)?;
+        let evidence = words.confirm(st)?;
         let actor = identity::actor(st, caller)?;
         let team = st.members[&actor.member].team.clone();
         commander(st, &actor, &team)?;
@@ -104,6 +136,9 @@ pub fn set_manager(
         } else {
             let id = crate::authz::resolve_member(st, Some(&team), member)?;
             let target = &st.members[&id];
+            if target.binding.alias == member {
+                ops::refuse_moved(st, &evidence, member, ops::Names::Holder(target))?;
+            }
             if !authz::is_below(st, &actor.member, &id)
                 || target.binding.state != BindingState::Bound
                 || target.status != MemberStatus::Active
@@ -146,7 +181,8 @@ pub fn set_manager(
     })
 }
 
-pub(super) fn move_registration(store: &Store, caller: &Caller, path: &Path) -> Result<Value> {
+/// Point the team's registration at the file its Schedule was moved to.
+pub fn move_registration(store: &Store, caller: &Caller, path: &Path) -> Result<Value> {
     let snapshot = store.read_current()?;
     let actor = identity::actor(&snapshot, caller)?;
     let team = snapshot.members[&actor.member].team.clone();
@@ -583,7 +619,7 @@ pub(super) fn authorize_master(st: &State, actor: &Actor, team: &str, item: &Ite
 pub(super) fn operate<T>(
     store: &Store,
     caller: &Caller,
-    args: &Input,
+    expected_revision: Option<u64>,
     auto_archive: bool,
     f: impl FnOnce(&State, &Actor, &str, &mut Document) -> Result<T>,
 ) -> Result<T> {
@@ -599,13 +635,13 @@ pub(super) fn operate<T>(
     let _state_lock = store::lock(store.home(), "state.lock", CLI_DEADLINE)?;
     let st = store.read_current()?;
     let actor = identity::actor(&st, caller)?;
+    if st.members[&actor.member].team != team {
+        return Err(conflict("the caller moved to another team while waiting"));
+    }
     if st.schedules.get(&team) != Some(&reg) || document.schedule.id != reg.schedule_id {
         return Err(conflict("schedule registration changed"));
     }
-    if args
-        .expected_revision
-        .is_some_and(|revision| revision != document.schedule.revision)
-    {
+    if expected_revision.is_some_and(|revision| revision != document.schedule.revision) {
         return Err(conflict("schedule revision changed"));
     }
     let before = document.schedule.clone();

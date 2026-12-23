@@ -15,6 +15,7 @@ use crate::model::{
     TeamStatus, WaitOn,
 };
 use crate::pager::{HostStatus, Hosts, Pager};
+use crate::schedule::ItemStage;
 use crate::store::{EventKind, GLOBAL_MARKERS, Store};
 use crate::{authz, ops};
 use serde::Serialize;
@@ -357,10 +358,7 @@ impl<'a> Scan<'a> {
             .values()
             .filter(|duty| {
                 duty.team == team
-                    && matches!(
-                        duty.status,
-                        DutyStatus::Proposed | DutyStatus::Accepted | DutyStatus::Blocked
-                    )
+                    && duty.status.is_open()
                     && !authz::bu_cancelled(self.st, &duty.bu)
             })
             .collect();
@@ -446,49 +444,28 @@ impl<'a> Scan<'a> {
     /// Judge the team's ready Schedule items; returns how many items are
     /// live, or `None` when the Schedule could not be read.
     fn schedule(&mut self, team: &str) -> Option<usize> {
-        if !self.st.schedules.contains_key(team) {
-            return Some(0);
-        }
-        let view = match crate::schedule::view(self.store, self.st, team) {
-            Ok(view) if view.get("error").is_none() => view,
-            Ok(view) => {
-                self.unknown(
-                    team,
-                    team,
-                    format!("Schedule unreadable: {}", view["error"]),
-                );
-                return None;
-            }
+        let items = match crate::schedule::item_states(self.store, self.st, team) {
+            Ok(items) => items,
             Err(error) => {
                 self.unknown(team, team, format!("Schedule unreadable: {error}"));
                 return None;
             }
         };
-        let items = view["items"].as_array().cloned().unwrap_or_default();
-        let mut live = 0;
+        let live = items.iter().filter(|item| item.stage.is_live()).count();
         let mut judged = std::collections::BTreeSet::new();
-        for item in &items {
-            let stage = item["stage"].as_str().unwrap_or_default();
-            if !matches!(stage, "complete" | "cancelled") {
-                live += 1;
-            }
-            if stage != "ready" {
-                continue;
-            }
-            let Some(id) = item["id"].as_str() else {
-                continue;
-            };
-            // Dispatch belongs to the head of the item's own bu. The view is
+        for item in items.iter().filter(|item| item.stage == ItemStage::Ready) {
+            // Dispatch belongs to the head of the item's own bu. The items are
             // in Schedule order, so a master is judged on its first ready
             // item only: one report says there is work to hand out.
-            if let Some(master) = item["master"]["member"]
-                .as_str()
+            if let Some(master) = item
+                .master
+                .as_deref()
                 .and_then(|member| self.seated(member))
                 .filter(|master| !self.held(&master.bu))
                 && judged.insert(master.id.clone())
                 && self.has_room(master)
             {
-                self.resting(Kind::ReadyButIdle, team, id, master, "");
+                self.resting(Kind::ReadyButIdle, team, &item.id, master, "");
             }
         }
         Some(live)
@@ -527,10 +504,7 @@ impl<'a> Scan<'a> {
     fn has_open_duty(&self, member: &str) -> bool {
         self.st.duties.values().any(|duty| {
             duty.assignee == member
-                && matches!(
-                    duty.status,
-                    DutyStatus::Proposed | DutyStatus::Accepted | DutyStatus::Blocked
-                )
+                && duty.status.is_open()
                 && !authz::bu_cancelled(self.st, &duty.bu)
         })
     }
@@ -574,8 +548,8 @@ fn key(parts: &[&str]) -> String {
     format!("{:x}", hasher.finalize())[..16].to_owned()
 }
 
-/// One line per finding, for a person reading the terminal.
-pub fn render(report: &Report) -> String {
+/// One line per finding at `now`, for a person reading the terminal.
+pub fn render(report: &Report, now: Ms) -> String {
     if report.findings.is_empty() {
         return format!(
             "[어사대] rev {} · {}분 기준 · 발견 없음\n",
@@ -593,8 +567,15 @@ pub fn render(report: &Report) -> String {
             Recipient::Member(party) => party.alias.as_str(),
             Recipient::Human => "대협",
         };
+        let team = match finding.team_name.as_str() {
+            "" => String::new(),
+            name => format!("{name} · "),
+        };
+        let waited = finding.since.map_or(String::new(), |since| {
+            format!(" · {}분째", now.saturating_sub(since) / 60_000)
+        });
         out.push_str(&format!(
-            "  {} {} — {} → {} [{}]\n",
+            "  {team}{} {} — {}{waited} → {} [{}]\n",
             kind_word(finding.kind),
             finding.subject,
             finding.detail,

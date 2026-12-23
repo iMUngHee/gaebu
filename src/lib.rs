@@ -6,10 +6,14 @@
 //! See `docs/model.md` for the data contract and `docs/threat-model.md` for
 //! what the checks do and do not protect against.
 
+#![forbid(unsafe_code)]
+
 mod archive;
 pub mod authz;
+pub mod board;
 pub mod card;
 pub mod cli;
+pub mod command;
 pub mod compact;
 pub mod error;
 pub mod evidence;
@@ -18,10 +22,13 @@ pub mod identity;
 pub mod mcp;
 pub mod model;
 pub mod ops;
+pub mod outbox;
 pub mod pager;
 mod purge;
 pub mod schedule;
+pub mod schedule_view;
 pub mod scope;
+pub mod stage;
 pub mod stalled;
 pub mod store;
 pub mod titles;

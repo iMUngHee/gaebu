@@ -405,17 +405,15 @@ fn linked_duty_stays_hot_and_dispatch_retry_reuses_terminal_contract() {
     gaebu::schedule::register(&f.store, &caller, &path, true).unwrap();
     let st = f.store.read_current().unwrap();
     let bu = &st.members[&f.root.member].bu;
-    let add = gaebu::schedule::call(
+    let add = gaebu::mcp::schedule::call(
         &f.store,
-        &QuietPager,
         &caller,
         "schedule_add",
         &json!({"title":"active", "scope":["src/**"], "owner_bu":bu}),
     )
     .unwrap();
     let args = json!({"item":add["item"]["id"], "key":"one", "assignee": f.worker.member, "spec":{"intent":"test", "outcome":"deliver", "scope":["src/**"], "done_criteria":"tested", "decision_rights":"internals", "escalate_on":[]}});
-    let first =
-        gaebu::schedule::call(&f.store, &QuietPager, &caller, "schedule_dispatch", &args).unwrap();
+    let first = gaebu::mcp::schedule::call(&f.store, &caller, "schedule_dispatch", &args).unwrap();
     let id = first["duty"].as_str().unwrap();
     f.store
         .transact(CLI_DEADLINE, |st| {
@@ -427,8 +425,7 @@ fn linked_duty_stays_hot_and_dispatch_retry_reuses_terminal_contract() {
         })
         .unwrap();
     assert_eq!(compact::run(&f.store, &f.team, None).unwrap()["duties"], 0);
-    let again =
-        gaebu::schedule::call(&f.store, &QuietPager, &caller, "schedule_dispatch", &args).unwrap();
+    let again = gaebu::mcp::schedule::call(&f.store, &caller, "schedule_dispatch", &args).unwrap();
     assert_eq!(again["duty"], id);
     assert_eq!(again["existing"], true);
     assert_eq!(f.store.read_current().unwrap().duties.len(), 1);
@@ -974,6 +971,7 @@ fn auto_threshold_and_failure_keep_committed_operation() {
                 DutySpec {
                     intent: "cancel".into(),
                     outcome: "stop".into(),
+                    done_criteria: "tests pass".into(),
                     ..Default::default()
                 },
             )?

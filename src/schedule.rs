@@ -11,20 +11,25 @@ use std::{
     time::Instant,
 };
 
-mod archive;
-mod commands;
+pub(crate) mod archive;
 mod dispatch;
 mod handoff;
 mod operations;
-mod presentation;
+pub mod request;
 mod runtime;
-pub use commands::{ScheduleCmd, call, human_hold, reserve, run_cli, tools};
-pub(crate) use handoff::predecessor_duty;
-pub use presentation::view;
-pub use runtime::{compact, register, set_manager, transaction};
+mod state;
+pub use dispatch::{Reserved, dispatch_item, hold_item, reconcile, release_item, reserve};
+pub use handoff::{adopt, offer};
+pub use operations::{
+    abandon_attempt, add_item, archive_history, cancel_item, complete_item, retire_attempt,
+    update_item,
+};
+pub use runtime::{compact, move_registration, register, set_manager, transaction};
+pub use state::{AttemptState, ItemStage, ItemState, in_order, item_state, item_states};
 
 const MAX_BYTES: usize = 2 * 1024 * 1024;
 const MAX_ITEMS: usize = 2_000;
+const DEFAULT_PRIORITY: u16 = 100;
 const MARKER: &str = "<!-- gaebu-schedule -->";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -489,36 +494,6 @@ impl Document {
     }
 }
 
-fn human_evidence(
-    store: &crate::store::Store,
-    caller: &crate::identity::Caller,
-    quote: &str,
-    explicit: bool,
-) -> Result<Evidence> {
-    let log = store.session(&caller.session_id);
-    let mut evidence = crate::evidence::current_turn_evidence(
-        &caller.session_id,
-        &log.events()?,
-        &log.composers()?,
-        quote,
-        now_ms(),
-    )?;
-    if log.unrecorded_after(evidence.at)?
-        || store
-            .session(crate::store::GLOBAL_MARKERS)
-            .unrecorded_after(evidence.at)?
-    {
-        return Err(Error::new(
-            Reason::NoUserEvidence,
-            "a later prompt was unrecorded",
-        ));
-    }
-    if explicit {
-        evidence.strength = Strength::Explicit;
-    }
-    Ok(evidence)
-}
-
 fn nonempty(text: &str, field: &str) -> Result<()> {
     if text.trim().is_empty() || text.len() > 16_384 {
         return Err(invalid(format!("{field} must contain 1-16384 bytes")));
@@ -737,7 +712,7 @@ fn origin(st: &State, team: &str, id: &str) -> OriginRef {
     }
 }
 
-fn matching_origin(st: &State, team: &str, reference: &OriginRef) -> bool {
+pub(crate) fn matching_origin(st: &State, team: &str, reference: &OriginRef) -> bool {
     !st.runtime_id.is_empty() && reference.runtime_id == st.runtime_id && reference.team == team
 }
 

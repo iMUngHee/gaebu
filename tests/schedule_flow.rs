@@ -5,8 +5,7 @@ use gaebu::{
     identity::{Caller, Source as CallerSource},
     model::*,
     ops::{self, SeedSpec},
-    pager::{HostStatus, Pager, WhoAmI},
-    schedule,
+    schedule, schedule_view,
     store::{CLI_DEADLINE, EventKind, Store},
 };
 use serde_json::{Value, json};
@@ -25,23 +24,6 @@ struct Fixture {
     worker: Caller,
     bu: String,
     worker_id: String,
-}
-struct QuietPager;
-impl Pager for QuietPager {
-    fn whoami(&self, session: Option<&str>) -> Result<WhoAmI> {
-        Ok(WhoAmI {
-            session_id: session.unwrap_or("root-session").into(),
-            via: "native".into(),
-            alias: None,
-            tool: None,
-        })
-    }
-    fn hosts(&self) -> Result<gaebu::pager::Hosts> {
-        Ok(gaebu::pager::Hosts::all(HostStatus::Unknown))
-    }
-    fn send(&self, _: &gaebu::pager::Message<'_>) -> Result<()> {
-        Ok(())
-    }
 }
 impl Fixture {
     fn new() -> Self {
@@ -108,7 +90,7 @@ impl Fixture {
         }
     }
     fn call(&self, name: &str, args: Value) -> Result<Value> {
-        schedule::call(&self.store, &QuietPager, &self.root, name, &args)
+        gaebu::mcp::schedule::call(&self.store, &self.root, name, &args)
     }
     /// The human types `words` into the commander's session.
     fn says(&self, words: &str) {
@@ -143,7 +125,7 @@ impl Fixture {
             .unwrap()
             .team
             .clone();
-        schedule::view(&self.store, &st, &team).unwrap()["manager"]["evidence"]
+        schedule_view::view(&self.store, &st, &team).unwrap()["manager"]["evidence"]
             .as_str()
             .unwrap()
             .to_owned()
@@ -222,9 +204,8 @@ fn dependency_waits_for_master_signoff_and_cancel_does_not_complete_it() {
         Reason::Conflict
     );
     assert_eq!(
-        schedule::call(
+        gaebu::mcp::schedule::call(
             &f.store,
-            &QuietPager,
             &f.worker,
             "schedule_complete",
             &json!({"item":first,"evidence":"done"})
@@ -274,6 +255,7 @@ fn same_dispatch_retry_is_idempotent_and_rejects_semantic_amendment() {
         let spec = ops::DutySpec {
             outcome: "different outcome".into(),
             scope: vec!["src/**".into()],
+            done_criteria: "tests pass".into(),
             ..Default::default()
         };
         ops::duty_amend(st, now_ms(), actor, duty, 1, spec)
@@ -291,6 +273,7 @@ fn same_dispatch_retry_is_idempotent_and_rejects_semantic_amendment() {
             ops::DutySpec {
                 outcome: "changed before cleanup".into(),
                 scope: vec!["src/**".into()],
+                done_criteria: "tests pass".into(),
                 ..Default::default()
             },
         )?;
@@ -381,7 +364,13 @@ fn reserved_only_assignment_recovers_once_and_abandoned_token_never_replays() {
     let f = Fixture::new();
     let item = f.add("recoverable", &[]);
     let args = json!({"item":item,"key":"api","assignee":f.worker_id,"spec":{"intent":"why","outcome":"result","scope":["src/**"],"decision_rights":"internals","escalate_on":[],"done_criteria":"tests"}});
-    let reserved = schedule::reserve(&f.store, &f.root, &args).unwrap();
+    let reserved = schedule::reserve(
+        &f.store,
+        &f.root,
+        &serde_json::from_value(args.clone()).unwrap(),
+    )
+    .map(|r| json!(r))
+    .unwrap();
     assert!(f.store.read_current().unwrap().duties.is_empty());
     let shown = f.call("schedule_show", json!({})).unwrap();
     assert_eq!(shown["items"][0]["stage"], "dispatching");
@@ -400,7 +389,13 @@ fn reserved_only_assignment_recovers_once_and_abandoned_token_never_replays() {
     let other = f.add("abandoned", &[]);
     let mut args = args.clone();
     args["item"] = json!(other);
-    let pending = schedule::reserve(&f.store, &f.root, &args).unwrap();
+    let pending = schedule::reserve(
+        &f.store,
+        &f.root,
+        &serde_json::from_value(args.clone()).unwrap(),
+    )
+    .map(|r| json!(r))
+    .unwrap();
     f.store
         .transact(CLI_DEADLINE, |st| {
             st.members.get_mut(&f.worker_id).unwrap().status = MemberStatus::Dismissed;
@@ -435,7 +430,7 @@ fn reserved_only_assignment_recovers_once_and_abandoned_token_never_replays() {
 fn corrupt_current_with_valid_previous_cannot_prove_dispatch_absent() {
     let f = Fixture::new();
     let item = f.add("work", &[]);
-    let reserved=schedule::reserve(&f.store,&f.root,&json!({"item":item,"key":"api","assignee":f.worker_id,"spec":{"intent":"why","outcome":"result","scope":["src/**"],"decision_rights":"internals","escalate_on":[],"done_criteria":"tests"}})).unwrap();
+    let reserved=schedule::reserve(&f.store, &f.root, &serde_json::from_value(json!({"item":item,"key":"api","assignee":f.worker_id,"spec":{"intent":"why","outcome":"result","scope":["src/**"],"decision_rights":"internals","escalate_on":[],"done_criteria":"tests"}})).unwrap()).map(|r| json!(r)).unwrap();
     let state_path = f.store.home().join("state.json");
     fs::copy(&state_path, f.store.home().join("state.prev.json")).unwrap();
     fs::write(&state_path, b"corrupt-current").unwrap();
@@ -476,9 +471,8 @@ fn separate_manager_can_route_work_but_cannot_command_sibling_worker() {
         .reason,
         Reason::NoGrant
     );
-    let item = schedule::call(
+    let item = gaebu::mcp::schedule::call(
         &f.store,
-        &QuietPager,
         &manager,
         "schedule_add",
         &json!({"title":"routed","scope":["src/**"],"owner_bu":f.bu}),
@@ -487,11 +481,10 @@ fn separate_manager_can_route_work_but_cannot_command_sibling_worker() {
         .as_str()
         .unwrap()
         .to_string();
-    assert_eq!(schedule::call(&f.store,&QuietPager,&manager,"schedule_dispatch",&json!({"item":item,"key":"api","assignee":f.worker_id,"spec":{"intent":"why","outcome":"result","scope":["src/**"],"decision_rights":"internals","escalate_on":[],"done_criteria":"tests"}})).unwrap_err().reason,Reason::NoGrant);
+    assert_eq!(gaebu::mcp::schedule::call(&f.store, &manager, "schedule_dispatch", &json!({"item":item,"key":"api","assignee":f.worker_id,"spec":{"intent":"why","outcome":"result","scope":["src/**"],"decision_rights":"internals","escalate_on":[],"done_criteria":"tests"}})).unwrap_err().reason,Reason::NoGrant);
     assert_eq!(
-        schedule::call(
+        gaebu::mcp::schedule::call(
             &f.store,
-            &QuietPager,
             &manager,
             "schedule_add",
             &json!({"title":"outside","scope":["docs/**"]})
@@ -535,13 +528,7 @@ fn hold_blocks_scheduled_execution_but_allows_independent_lease_and_cleanup() {
             None,
         )
         .unwrap();
-    schedule::human_hold(
-        &f.store,
-        &f.root,
-        &json!({"item":item,"until":"I review it","evidence":prompt}),
-        false,
-    )
-    .unwrap();
+    schedule::hold_item(&f.store, &f.root, &item, "I review it", prompt, false).unwrap();
     assert_eq!(
         schedule::transaction(&f.store, &f.worker, |st, actor| ops::duty_progress(
             st,
@@ -578,6 +565,7 @@ fn hold_blocks_scheduled_execution_but_allows_independent_lease_and_cleanup() {
             ops::DutySpec {
                 outcome: "independent".into(),
                 scope: vec!["src/**".into()],
+                done_criteria: "tests pass".into(),
                 ..Default::default()
             },
         )
@@ -661,7 +649,7 @@ fn recovery_preserves_verified_source_after_prompt_log_rolls_away() {
             None,
         )
         .unwrap();
-    let reserved=schedule::reserve(&f.store,&f.root,&json!({"item":item,"key":"source","assignee":f.worker_id,"spec":{"intent":"why","outcome":"result","scope":["src/**"],"decision_rights":"internals","escalate_on":[],"done_criteria":"tests","source_quote":prompt}})).unwrap();
+    let reserved=schedule::reserve(&f.store, &f.root, &serde_json::from_value(json!({"item":item,"key":"source","assignee":f.worker_id,"spec":{"intent":"why","outcome":"result","scope":["src/**"],"decision_rights":"internals","escalate_on":[],"done_criteria":"tests","source_quote":prompt}})).unwrap()).map(|r| json!(r)).unwrap();
     let source = schedule::read_document(&f.path).unwrap().schedule.items[0].dispatches[0]
         .source
         .clone()
@@ -713,7 +701,7 @@ fn concurrent_same_key_dispatch_creates_one_runtime_duty() {
                 threads.spawn(move || {
                     let store = Store::open(home).unwrap();
                     barrier.wait();
-                    schedule::call(&store, &QuietPager, &caller, "schedule_dispatch", &args)
+                    gaebu::mcp::schedule::call(&store, &caller, "schedule_dispatch", &args)
                 })
             })
             .collect();
@@ -995,6 +983,7 @@ fn task_master_ownership_needs_a_real_accepted_superior_duty_for_leases() {
                 intent: "real delegation".into(),
                 outcome: "direct work".into(),
                 scope: vec!["src/**".into()],
+                done_criteria: "tests pass".into(),
                 ..Default::default()
             },
         )
@@ -1172,7 +1161,89 @@ fn schedule_dispatch_child() {
         source: CallerSource::PagerNative,
         alias: None,
     };
-    schedule::call(&store,&QuietPager,&caller,"schedule_dispatch",&json!({"item":item,"key":"api","assignee":worker,"spec":{"intent":"why","outcome":"result","scope":["src/**"],"decision_rights":"internals","escalate_on":[],"done_criteria":"tests"}})).unwrap();
+    gaebu::mcp::schedule::call(&store, &caller, "schedule_dispatch", &json!({"item":item,"key":"api","assignee":worker,"spec":{"intent":"why","outcome":"result","scope":["src/**"],"decision_rights":"internals","escalate_on":[],"done_criteria":"tests"}})).unwrap();
+}
+
+#[test]
+fn manager_words_mean_whoever_held_the_alias_then() {
+    /// Seats the manager on words said before `then` changed the seats.
+    fn after(alias: &str, then: impl FnOnce(&mut State, &Actor) -> Result<()>) -> Result<Value> {
+        let f = Fixture::new();
+        let words = "let them run the Schedule";
+        f.says(words);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let st = f.store.read_current().unwrap();
+        let boss = Actor {
+            member: authz::member_for_session(&st, &f.root.session_id)
+                .unwrap()
+                .id
+                .clone(),
+            session_id: f.root.session_id.clone(),
+        };
+        f.store
+            .transact(CLI_DEADLINE, |st| {
+                then(st, &boss)?;
+                ops::confirm_binding(st, now_ms(), "new-session", Tool::Codex, alias)
+            })
+            .unwrap();
+        let scope = ["src/**".to_owned()];
+        schedule::set_manager(&f.store, &f.root, alias, &scope, words, false)
+    }
+    let newer = || Evidence {
+        session_id: "another-session".into(),
+        prompt_seq: 1,
+        sha256: evidence::sha256_hex("replace manager"),
+        attest: Attest::HookFiltered,
+        quote: "replace manager".into(),
+        at: now_ms(),
+        strength: Strength::Explicit,
+    };
+
+    // The commander gave the alias to another seat.
+    let swapped = after("manager", |st, boss| {
+        ops::member_rebind(st, now_ms(), boss, "manager", "away")?;
+        ops::member_rebind(st, now_ms(), boss, "worker", "manager").map(drop)
+    });
+    assert_eq!(swapped.unwrap_err().reason, Reason::NoUserEvidence);
+    // The human replaced the member in another session.
+    let replaced = after("manager", |st, _| {
+        let words = newer();
+        ops::root_dismiss(st, words.at, &words, "manager")?;
+        let alias = ["manager".to_owned()];
+        let boss = authz::member_for_session(st, "root-session").unwrap();
+        let boss = boss.binding.alias.clone();
+        ops::root_assign(st, words.at, &words, &alias, &boss).map(drop)
+    });
+    assert_eq!(replaced.unwrap_err().reason, Reason::NoUserEvidence);
+
+    // The commander cancelled the member's unit and seated the member again.
+    after("manager", |st, boss| {
+        let root = st.members[&boss.member].bu.clone();
+        let old = authz::seat_for_alias(st, "manager").unwrap().clone();
+        let bu = if old.bu == root {
+            let mut bu = st.bus[&root].clone();
+            bu.id = "b-manager".into();
+            bu.parent = Some(root.clone());
+            bu.head = old.id.clone();
+            let id = bu.id.clone();
+            st.bus.insert(id.clone(), bu);
+            st.members.get_mut(&old.id).unwrap().bu = id.clone();
+            id
+        } else {
+            old.bu
+        };
+        ops::bu_cancel(st, now_ms(), boss, &bu, "restaff")?;
+        ops::member_add(st, now_ms(), boss, &root, "manager", None).map(drop)
+    })
+    .unwrap();
+
+    // The same member came back in a new session, or under an unused alias.
+    for alias in ["manager", "fresh"] {
+        after(alias, |st, boss| {
+            ops::member_rebind(st, now_ms(), boss, "manager", alias).map(drop)
+        })
+        .unwrap();
+    }
 }
 
 #[test]

@@ -1,5 +1,7 @@
-//! Display titles (Decision 1a). Wei-dynasty general ranks, adapted — not a
+//! Display titles. Wei-dynasty general ranks, adapted — not a
 //! historical reconstruction. Titles never carry authority.
+
+use crate::model::{Member, State};
 
 /// Titles for the 가절월 holder.
 pub const COMMANDER: &[&str] = &["대장군", "표기장군", "거기장군", "위장군"];
@@ -91,6 +93,18 @@ pub fn follows_seat(title: &str) -> bool {
 /// Default bu name from its head's title: 좌장군 → 좌장군부.
 pub fn bu_name(head_title: &str) -> String {
     format!("{head_title}부")
+}
+
+/// Display name of a member: "<bu> 속관 <title> <alias>" or, for heads and
+/// the commander, "<title> <alias>".
+pub fn display(st: &State, m: &Member) -> String {
+    let is_head = st.bus.get(&m.bu).map(|b| b.head == m.id).unwrap_or(false);
+    if is_head {
+        format!("{} {}", m.title, m.binding.alias)
+    } else {
+        let bu = st.bus.get(&m.bu).map(|b| b.name.as_str()).unwrap_or("?");
+        format!("{bu} 속관 {} {}", m.title, m.binding.alias)
+    }
 }
 
 #[cfg(test)]

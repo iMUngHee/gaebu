@@ -1,7 +1,9 @@
 //! Command line. `run` returns the process exit code: 0 done, 1 refused
 //! (a typed reason is printed), 2 usage error.
 
-use crate::card;
+#![expect(clippy::print_stdout, reason = "the command line answers on stdout")]
+
+use crate::authz::{resolve_bu, resolve_member};
 use crate::error::{Error, Reason, Result};
 use crate::evidence;
 use crate::identity::{self, Caller};
@@ -9,10 +11,13 @@ use crate::model::{Actor, DutyStatus, LeaseMode, RecordKind, State, Tool, Verb, 
 use crate::ops::{self, DutySpec, Outcome, SeedSpec};
 use crate::pager::{CliPager, Pager};
 use crate::store::{self, ComposerRecord, EventKind, Store};
+use crate::{board, card, command};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use serde::Serialize;
 use std::ffi::OsString;
 use std::time::Duration;
+
+mod schedule;
 
 #[derive(Parser)]
 #[command(
@@ -65,6 +70,7 @@ enum Cmd {
     },
     /// Root directive: put aliases under a commander.
     Assign {
+        #[arg(required = true)]
         aliases: Vec<String>,
         #[arg(long)]
         to: String,
@@ -149,7 +155,7 @@ enum Cmd {
     Duty(DutyCmd),
     /// Canonical project schedules and operational work distribution.
     #[command(subcommand)]
-    Schedule(crate::schedule::ScheduleCmd),
+    Schedule(schedule::ScheduleCmd),
     /// List work that waits on a session observed to be resting. Reads
     /// only, and needs no session of its own.
     Stalled {
@@ -313,8 +319,6 @@ impl SpecArgs {
         }
     }
 }
-
-pub use crate::evidence::attach_source;
 
 #[derive(Subcommand)]
 enum DutyCmd {
@@ -594,7 +598,7 @@ fn mutating_caller(pager: &dyn Pager) -> Result<Caller> {
     Ok(caller)
 }
 
-/// Run a member operation: resolve caller, then act inside one transaction.
+/// Run a member operation and print what it did.
 fn member_op(
     store: &Store,
     pager: &dyn Pager,
@@ -602,20 +606,11 @@ fn member_op(
     f: impl FnOnce(&mut State, u64, &Actor) -> Result<Outcome>,
 ) -> Result<()> {
     let caller = mutating_caller(pager)?;
-    // Observe vacancies first so a gone session's seat and leases are freed.
-    // A state change must not proceed on bindings it could not refresh.
-    identity::refresh_bindings(store, pager)?;
-    let now = now_ms();
-    let out = crate::schedule::transaction(store, &caller, |st, actor| {
-        ops::expire_leases(st, now);
-        f(st, now, actor)
-    })?;
-    print_outcome(json, &out);
-    flush_outbox(store, pager);
+    command::member(store, pager, &caller, f, |done| print_outcome(json, done))?;
     Ok(())
 }
 
-/// Run a root directive: the quote must come from this session's current turn.
+/// Run a root directive and print what it did.
 fn root_op(
     store: &Store,
     pager: &dyn Pager,
@@ -625,74 +620,22 @@ fn root_op(
     f: impl FnOnce(&mut State, u64, &crate::model::Evidence) -> Result<Outcome>,
 ) -> Result<()> {
     let caller = mutating_caller(pager)?;
-    let now = now_ms();
-    let log = store.session(&caller.session_id);
-    let global = store.session(GLOBAL_MARKERS);
-    // Checked twice: once to fail fast, and again under the state lock so a
-    // Stop, peer prompt or missed prompt recorded meanwhile still wins.
-    let verify = || -> Result<crate::model::Evidence> {
-        let mut ev = evidence::current_turn_evidence(
-            &caller.session_id,
-            &log.events()?,
-            &log.composers()?,
-            quote,
-            now_ms(),
-        )?;
-        ev.strength = if explicit {
-            crate::model::Strength::Explicit
-        } else {
-            crate::model::Strength::Inferred
-        };
-        // A prompt the hook could not record (in this session, or in a hook
-        // that could not even tell which session it was) may have arrived
-        // after the quoted one; then the quoted prompt is not the current turn.
-        if log.unrecorded_after(ev.at)? || global.unrecorded_after(ev.at)? {
-            return Err(Error::new(
-                Reason::NoUserEvidence,
-                "a later prompt could not be recorded; restate the instruction",
-            ));
-        }
-        Ok(ev)
-    };
-    let first = verify()?;
-    let out = store.transact(store::CLI_DEADLINE, |st| {
-        let ev = verify()?;
-        if ev.sha256 != first.sha256 || ev.prompt_seq != first.prompt_seq {
-            return Err(Error::new(
-                Reason::NoUserEvidence,
-                "the current prompt changed while waiting; restate the instruction",
-            ));
-        }
-        let mut out = f(st, now, &ev)?;
-        if let (Some(alias), Some(tool)) = (&caller.alias, caller.tool) {
-            ops::bind_own_seat(st, now, &caller.session_id, tool, alias, &mut out)?;
-        }
-        Ok(out)
+    command::root(store, pager, &caller, quote, explicit, f, |done| {
+        print_outcome(json, done)
     })?;
-    crate::compact::auto(store, "", None);
-    print_outcome(json, &out);
-    flush_outbox(store, pager);
     Ok(())
 }
-
-/// Session-log name for markers left by hooks that could not identify their
-/// session; they invalidate pending evidence everywhere.
-pub use crate::store::GLOBAL_MARKERS;
-
-pub use crate::pager::flush_outbox;
 
 /// Lease minutes to ms, capped at the 8 h maximum ops enforces anyway.
 fn ttl_ms(minutes: Option<u64>) -> Option<u64> {
     minutes.map(|m| m.min(8 * 60).saturating_mul(60_000))
 }
 
-pub use crate::authz::{resolve_bu, resolve_member};
-
 fn team_of(st: &State, actor: &Actor) -> Option<String> {
     st.members.get(&actor.member).map(|m| m.team.clone())
 }
 
-fn print_board(v: &card::BoardView) {
+fn print_board(v: &board::BoardView) {
     println!("[개부 명부] rev {}", v.rev);
     for t in &v.teams {
         println!("팀 {} ({}) — {}", t.name, t.status, t.commander);
@@ -772,6 +715,7 @@ fn dispatch(cmd: Cmd, json: bool, pager: &dyn Pager) -> Result<()> {
             let store = open_store()?;
             let stdin = std::io::stdin();
             let mut lock = stdin.lock();
+            #[expect(clippy::disallowed_methods, reason = "MCP answers on stdout")]
             let mut stdout = std::io::stdout();
             crate::mcp::serve(&mut lock, &mut stdout, &store, pager)
                 .map_err(|e| Error::new(Reason::InvalidArgument, e.to_string()))
@@ -826,8 +770,8 @@ fn dispatch(cmd: Cmd, json: bool, pager: &dyn Pager) -> Result<()> {
                 eprintln!("gaebu: binding refresh skipped: {e}");
             }
             let st = store.read_view()?;
-            let mut v = card::board(&st, now_ms(), None, &|sid| store.last_seen(sid));
-            card::enrich_board(&store, &st, &mut v);
+            let mut v = board::board(&st, now_ms(), None, &|sid| store.last_seen(sid));
+            board::enrich(&store, &st, &mut v);
             if since.as_deref() == Some(v.token.as_str()) {
                 if json {
                     println!(
@@ -928,8 +872,7 @@ fn dispatch(cmd: Cmd, json: bool, pager: &dyn Pager) -> Result<()> {
             let store = open_store()?;
             match evidence {
                 Some(q) => root_op(&store, pager, json, &q, explicit, |st, now, ev| {
-                    let m = resolve_member(st, None, &member)?;
-                    ops::root_rebind(st, now, ev, &m, &alias)
+                    ops::root_rebind(st, now, ev, &member, &alias)
                 }),
                 None => member_op(&store, pager, json, |st, now, actor| {
                     let team = team_of(st, actor);
@@ -1029,7 +972,7 @@ fn dispatch(cmd: Cmd, json: bool, pager: &dyn Pager) -> Result<()> {
                 ops::title_set(st, now, actor, &m, &title)
             })
         }
-        Cmd::Schedule(cmd) => crate::schedule::run_cli(cmd, json, pager),
+        Cmd::Schedule(cmd) => schedule::run(cmd, json, pager),
         Cmd::Stalled { after, notify } => {
             let store = open_store()?;
             let after = after.saturating_mul(60_000);
@@ -1051,59 +994,61 @@ fn dispatch(cmd: Cmd, json: bool, pager: &dyn Pager) -> Result<()> {
                 }
                 return Ok(());
             }
-            let report = crate::stalled::find(&store, pager, after, now_ms())?;
+            let now = now_ms();
+            let report = crate::stalled::find(&store, pager, after, now)?;
             if json {
                 print_json(&report);
             } else {
-                print!("{}", crate::stalled::render(&report));
+                print!("{}", crate::stalled::render(&report, now));
             }
             Ok(())
         }
         Cmd::Compact { heal } => {
             let store = open_store()?;
             let caller = mutating_caller(pager)?;
-            identity::refresh_bindings(&store, pager)?;
-            let result = crate::schedule::compact(&store, &caller, heal)?;
-            if json {
-                print_json(&result);
-            } else {
-                println!(
-                    "archived duties: {}, escalations: {}, records: {}",
-                    result["duties"], result["escalations"], result["records"]
-                );
-                if let Some(expired) = result.get("expired") {
-                    println!("expired history: {expired}");
-                }
-                for field in [
-                    "healed",
-                    "heal_deferred",
-                    "hole_remaining",
-                    "purged",
-                    "purge_deferred",
-                ] {
-                    if let Some(value) = result.get(field) {
-                        println!("{field}: {value}");
+            let compact = || crate::schedule::compact(&store, &caller, heal);
+            command::change(&store, pager, compact, |result| {
+                if json {
+                    print_json(result);
+                } else {
+                    println!(
+                        "archived duties: {}, escalations: {}, records: {}",
+                        result["duties"], result["escalations"], result["records"]
+                    );
+                    if let Some(expired) = result.get("expired") {
+                        println!("expired history: {expired}");
+                    }
+                    for field in [
+                        "healed",
+                        "heal_deferred",
+                        "hole_remaining",
+                        "purged",
+                        "purge_deferred",
+                    ] {
+                        if let Some(value) = result.get(field) {
+                            println!("{field}: {value}");
+                        }
+                    }
+                    if let Some(retained) = result.get("retained_bytes") {
+                        println!(
+                            "retained bytes: {retained} (limit per team/stream: {})",
+                            result["limit_bytes"]
+                        );
+                    }
+                    if let Some(deferred) = result.get("expiry_deferred") {
+                        println!("expiry deferred: {deferred}");
+                    }
+                    if let Some(skipped) = result.get("skipped") {
+                        println!("skipped damaged archives of other teams: {skipped}");
+                    }
+                    if result["over_limit"]
+                        .as_array()
+                        .is_some_and(|entries| !entries.is_empty())
+                    {
+                        println!("archives still over limit: {}", result["over_limit"]);
                     }
                 }
-                if let Some(retained) = result.get("retained_bytes") {
-                    println!(
-                        "retained bytes: {retained} (limit per team/stream: {})",
-                        result["limit_bytes"]
-                    );
-                }
-                if let Some(deferred) = result.get("expiry_deferred") {
-                    println!("expiry deferred: {deferred}");
-                }
-                if let Some(skipped) = result.get("skipped") {
-                    println!("skipped damaged archives of other teams: {skipped}");
-                }
-                if result["over_limit"]
-                    .as_array()
-                    .is_some_and(|entries| !entries.is_empty())
-                {
-                    println!("archives still over limit: {}", result["over_limit"]);
-                }
-            }
+            })?;
             Ok(())
         }
         Cmd::Duty(DutyCmd::Show { duty, session }) => {
@@ -1120,7 +1065,7 @@ fn dispatch(cmd: Cmd, json: bool, pager: &dyn Pager) -> Result<()> {
                 println!(
                     "{} [{}] {}\n의도: {}\n범위: {}\n결정권: {}\n완료 기준: {}\n계획: {}\n작업 위치: {}\n버전: {}\n메모: {}",
                     duty.id,
-                    card::status_word(duty.status),
+                    duty.status.word(),
                     duty.outcome,
                     duty.intent,
                     duty.scope.join(", "),
@@ -1146,7 +1091,7 @@ fn dispatch(cmd: Cmd, json: bool, pager: &dyn Pager) -> Result<()> {
                     DutyCmd::Issue { to, spec } => {
                         let m = resolve_member(st, team.as_deref(), &to)?;
                         let mut spec = spec.spec();
-                        attach_source(&store, &actor.session_id, &mut spec)?;
+                        evidence::attach_source(&store, &actor.session_id, &mut spec)?;
                         ops::duty_issue(st, now, actor, &m, spec)
                     }
                     DutyCmd::Accept { duty, version } => {
@@ -1170,7 +1115,7 @@ fn dispatch(cmd: Cmd, json: bool, pager: &dyn Pager) -> Result<()> {
                         spec,
                     } => {
                         let mut spec = spec.spec();
-                        attach_source(&store, &actor.session_id, &mut spec)?;
+                        evidence::attach_source(&store, &actor.session_id, &mut spec)?;
                         ops::duty_amend(st, now, actor, &duty, version, spec)
                     }
                     DutyCmd::Cancel { duty, reason } => {

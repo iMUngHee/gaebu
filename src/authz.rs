@@ -1,4 +1,4 @@
-//! Authority checks (Decisions 5, 6). Grant validity is computed at use time,
+//! Authority checks. Grant validity is computed at use time,
 //! never stored: a grant counts only while it is active, its grantor is not
 //! dismissed, the grantor's own authorizing grant is (recursively) valid and
 //! the team is not cancelled.
@@ -160,7 +160,16 @@ pub fn check_actor<'a>(st: &'a State, actor: &Actor) -> Result<&'a Member> {
     }
 }
 
-/// The member bound to `session_id`, if any (any binding state).
+/// A seat that can still be acted from: its member is not dismissed and
+/// neither its bu, a bu above it nor its team is cancelled. Only live seats
+/// occupy their alias and session, so whoever sat in cancelled work can be
+/// seated again.
+pub fn live_seat(st: &State, member: &Member) -> bool {
+    member.status == MemberStatus::Active && !bu_cancelled(st, &member.bu)
+}
+
+/// The member whose binding names `session_id`, if any (any binding state).
+/// A live seat comes before a cancelled one, and that before a dismissed one.
 pub fn member_for_session<'a>(st: &'a State, session_id: &str) -> Option<&'a Member> {
     st.members
         .values()
@@ -168,9 +177,37 @@ pub fn member_for_session<'a>(st: &'a State, session_id: &str) -> Option<&'a Mem
         .min_by_key(|m| {
             (
                 m.status != MemberStatus::Active,
+                !live_seat(st, m),
                 m.binding.state != BindingState::Bound,
             )
         })
+}
+
+/// The undismissed seat `session_id` is bound to. A cancelled seat is found
+/// only when the session holds no live one: it can still be told what was
+/// cancelled, and `check_actor` refuses it.
+pub fn bound_seat<'a>(st: &'a State, session_id: &str) -> Option<&'a Member> {
+    st.members
+        .values()
+        .filter(|m| {
+            m.status == MemberStatus::Active
+                && m.binding.state == BindingState::Bound
+                && m.binding.session_id.as_deref() == Some(session_id)
+        })
+        .min_by_key(|m| !live_seat(st, m))
+}
+
+/// The undismissed seat designated for `alias`, a live one first.
+pub fn seat_for_alias<'a>(st: &'a State, alias: &str) -> Option<&'a Member> {
+    st.members
+        .values()
+        .filter(|m| m.status == MemberStatus::Active && m.binding.alias == alias)
+        .min_by_key(|m| !live_seat(st, m))
+}
+
+/// The live seat that keeps `alias` from being designated again.
+pub fn alias_holder<'a>(st: &'a State, alias: &str) -> Option<&'a Member> {
+    seat_for_alias(st, alias).filter(|m| live_seat(st, m))
 }
 
 fn valid_grant(st: &State, g: &Grant, seen: &mut BTreeSet<String>) -> bool {
@@ -241,7 +278,9 @@ pub fn resolve_member(st: &State, team: Option<&str>, reference: &str) -> Result
             None
         }
     };
-    if let Some(id) = pick(active().filter(|m| m.binding.alias == reference).collect()) {
+    let by_alias: Vec<_> = active().filter(|m| m.binding.alias == reference).collect();
+    let live = by_alias.iter().copied().filter(|m| live_seat(st, m));
+    if let Some(id) = pick(live.collect()).or_else(|| pick(by_alias)) {
         return Ok(id);
     }
     if let Some(id) = pick(active().filter(|m| m.title == reference).collect()) {
@@ -270,4 +309,30 @@ pub fn resolve_bu(st: &State, team: Option<&str>, reference: &str) -> Result<Str
             format!("no single bu matches '{reference}'"),
         )),
     }
+}
+
+/// The full contract of a duty still in the state, ended ones included, for a
+/// session of its team or of the team that took its Schedule over.
+pub fn readable_duty<'a>(st: &'a State, session: &str, duty: &str) -> Result<&'a Duty> {
+    let member = member_for_session(st, session)
+        .ok_or_else(|| Error::new(Reason::NotMember, "session has no active seat"))?;
+    let duty = st
+        .duties
+        .get(duty)
+        .ok_or_else(|| Error::new(Reason::NotFound, "duty not found"))?;
+    if member.team != duty.team && !predecessor_duty(st, &member.team, duty) {
+        return Err(Error::new(Reason::NoGrant, "duty belongs to another team"));
+    }
+    Ok(duty)
+}
+
+/// Whether `duty` came from a team whose Schedule `team` took over.
+pub fn predecessor_duty(st: &State, team: &str, duty: &Duty) -> bool {
+    st.schedules.get(team).is_some_and(|registration| {
+        registration.predecessors.contains(&duty.team)
+            && duty
+                .schedule_ref
+                .as_ref()
+                .is_some_and(|reference| reference.schedule_id == registration.schedule_id)
+    })
 }

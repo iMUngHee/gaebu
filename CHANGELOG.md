@@ -9,6 +9,79 @@ Each entry says what changed for someone running Gaebu: commands, refusals,
 cards, state, the mod. It also says whether an older binary can still read
 the state, and anything to do after upgrading.
 
+## 0.11.0 — 2026-12-24
+
+### Fixed
+
+- A seat in a cancelled team, or in a cancelled or closed bu, no longer
+  occupies its alias or session. The people in it can be appointed, assigned
+  or formed into a unit again. A new team still cannot take the name of the
+  cancelled one (a4da85f).
+- Commands stopped reporting success for things they did not do (a4da85f):
+  - `hold` refuses a duty that already ended and a bu that is cancelled or
+    closed. Holding again with another release condition is refused and
+    names the condition in force.
+  - `release` on a Schedule item without a hold is refused with `not_found`.
+  - Repeating `appoint` or `assign` applies what changed or refuses it.
+  - A duty needs an outcome and done criteria, when issued and when amended.
+  - A refused `schedule init` leaves no file behind.
+- A human directive that is retried late no longer undoes a newer one
+  (2ca4b43, 639f769, fc8702b, cd50acf). Words older than a later release,
+  rebind, dismissal or team cancellation of the same target, or older than the
+  hold they would lift, are refused with `no_user_evidence`. So are words
+  naming an alias that left its seat since; before, a late `dismiss` could
+  remove whoever held the alias by then. The same directive with other
+  arguments, or for a seat that has since ended or moved, is refused with
+  `conflict`. In both cases ask the human to say it again.
+- A Codex member keeps its seat and leases when the Codex process restarts.
+  pager's roster shows the old process as gone until the session's next hook,
+  and Gaebu took that for the end of the session (a0007f1).
+- A Schedule change is refused when the caller's session moved to another
+  team while the command waited for the lock (a4da85f).
+- A held duty shows as held in the Schedule before it is accepted (a4da85f).
+- Closing a bu leaves a replaced seat behind and moves the workers of a
+  replaced head to the parent (2ca4b43, 639f769).
+- A session keeps the card of its cancelled seat when pager cannot be
+  reached (2ca4b43).
+- MCP `duty_issue` takes the assignee's title or alias as well as the member
+  id, like the CLI (a4da85f, 2ca4b43).
+- The panel keeps its selection on a row it shows, moves with `j` and `k` in
+  the order shown, and keeps the open contract while it refreshes. When the
+  board cannot be read it keeps the last one, or shows the card's own duties
+  when that board does not have the seat's team (4bd3cc9, 7454b7e, d5b0d6a).
+
+### Changed
+
+- Schedule commands print their result before they send notices, like the
+  other commands, so a slow pager cannot hide what was done (fc8702b).
+- Notices from `schedule init`, `schedule manager` and Schedule holds go out
+  with the command, not with the next one that sends (9f8340d).
+- When a command cannot save which seats pager reports gone, the error keeps
+  its reason and says `binding refresh failed`, in the CLI and in MCP
+  (9f8340d).
+- `gaebu stalled` names the team and how long each finding has lasted, and
+  prints an unreadable Schedule as `reason: message` instead of JSON
+  (a4da85f, 162c131).
+- serde_json is 1.0.157. The version in 0.10.0 has three published
+  advisories: RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659
+  (e71a6b8).
+
+### For contributors
+
+- `ARCHITECTURE.md`, `CONVENTIONS.md` and one gate, `scripts/check.sh`, with
+  a pre-push hook to enable once per clone. See
+  [Contributing](README.md#contributing) (e71a6b8, 82d4f6a, d2c6d1e).
+
+### Upgrading
+
+- Runtime schema 6 and Schedule schema 3 are unchanged, and a 0.10.0 binary
+  reads and writes the same state. It treats seats in a cancelled team as
+  occupied again.
+- A Codex member whose session is over no longer becomes vacant by itself.
+  Rebind or dismiss it.
+- Restart MCP servers and Claude Code sessions, so that they run the same
+  version as the CLI.
+
 ## 0.10.0 — 2026-11-16
 
 ### Added

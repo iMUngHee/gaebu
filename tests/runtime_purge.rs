@@ -337,7 +337,7 @@ fn adopt_after_failed_purge_keeps_archive() {
     let project = f.cleanup.0.join("schedule.md");
     gaebu::schedule::register(&f.store, &f.caller(), &project, true).unwrap();
     let call = |name: &str, args: Value| {
-        gaebu::schedule::call(&f.store, &FakePager, &f.caller(), name, &args).unwrap()
+        gaebu::mcp::schedule::call(&f.store, &f.caller(), name, &args).unwrap()
     };
     let item = call(
         "schedule_add",
@@ -361,9 +361,8 @@ fn adopt_after_failed_purge_keeps_archive() {
     let previous = f.block();
     assert!(gaebu::schedule::compact(&f.store, &caller("unseated"), false).is_err());
     f.unblock(&previous);
-    let adopted = gaebu::schedule::call(
+    let adopted = gaebu::mcp::schedule::call(
         &f.store,
-        &FakePager,
         &caller(&adopter.session_id),
         "schedule_adopt",
         &json!({"team":f.team}),

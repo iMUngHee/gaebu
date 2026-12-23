@@ -6,7 +6,7 @@ use gaebu::{
     model::*,
     ops::{self, SeedSpec},
     pager::{HostStatus, Pager, WhoAmI},
-    schedule,
+    schedule, schedule_view,
     store::{CLI_DEADLINE, EventKind, Store},
 };
 use serde_json::{Value, json};
@@ -135,13 +135,7 @@ impl Fixture {
         }
     }
     fn call(&self, side: usize, name: &str, args: Value) -> Result<Value> {
-        schedule::call(
-            &self.store,
-            &QuietPager,
-            &self.teams[side].root,
-            name,
-            &args,
-        )
+        gaebu::mcp::schedule::call(&self.store, &self.teams[side].root, name, &args)
     }
     fn add(&self, title: &str, deps: &[&str]) -> String {
         self.call(
@@ -416,8 +410,9 @@ fn holds_require_evidence() {
             schedule::reserve(
                 &f.store,
                 &f.teams[0].root,
-                &f.dispatch_args(0, &item, "work"),
+                &serde_json::from_value(f.dispatch_args(0, &item, "work")).unwrap(),
             )
+            .map(|r| json!(r))
             .unwrap()
         } else {
             f.dispatch(&item)
@@ -588,8 +583,9 @@ fn hold_set_between_attempts_is_kept() {
             schedule::reserve(
                 &f.store,
                 &f.teams[0].root,
-                &f.dispatch_args(0, &item, "work"),
+                &serde_json::from_value(f.dispatch_args(0, &item, "work")).unwrap(),
             )
+            .map(|r| json!(r))
             .unwrap()
         };
         f.offer(1);
@@ -688,7 +684,7 @@ fn adopter_reads_predecessor_duty() {
         Reason::NoGrant
     );
     assert_eq!(
-        gaebu::card::full_duty(&st, &f.teams[1].worker.session_id, duty)
+        gaebu::authz::readable_duty(&st, &f.teams[1].worker.session_id, duty)
             .unwrap()
             .id,
         duty
@@ -803,14 +799,22 @@ fn handoff_records_the_adopter_and_notifies_the_source() {
     let item = f.add("transfer", &[]);
     f.dispatch(&item);
     f.offer(1);
+    gaebu::outbox::flush(&f.store, &QuietPager);
     let pager = NoticePager(std::cell::RefCell::new(vec![]));
-    schedule::call(
-        &f.store,
-        &pager,
-        &f.teams[1].root,
-        "schedule_adopt",
-        &json!({"team":f.teams[0].id}),
-    )
+    let adopt = || {
+        gaebu::mcp::schedule::call(
+            &f.store,
+            &f.teams[1].root,
+            "schedule_adopt",
+            &json!({"team":f.teams[0].id}),
+        )
+    };
+    gaebu::command::change(&f.store, &pager, adopt, |_| {
+        assert!(
+            pager.0.borrow().is_empty(),
+            "the result is reported before a slow pager can hide it"
+        );
+    })
     .unwrap();
     let mut targets = pager.0.into_inner();
     targets.sort();
@@ -1036,10 +1040,12 @@ fn handoff_preserves_item_hold_until_human_release() {
     let old = f.dispatch(&item);
     let words = "hold this item until the next review";
     f.prompt(0, words);
-    schedule::human_hold(
+    schedule::hold_item(
         &f.store,
         &f.teams[0].root,
-        &json!({"item":item,"until":"next review","evidence":words}),
+        &item,
+        "next review",
+        words,
         false,
     )
     .unwrap();
@@ -1061,21 +1067,26 @@ fn handoff_preserves_item_hold_until_human_release() {
     let mut args = f.dispatch_args(1, &item, "work");
     args["predecessor"] = old["token"].clone();
     assert_eq!(
-        schedule::reserve(&f.store, &f.teams[1].root, &args)
-            .unwrap_err()
-            .reason,
+        schedule::reserve(
+            &f.store,
+            &f.teams[1].root,
+            &serde_json::from_value(args.clone()).unwrap()
+        )
+        .map(|r| json!(r))
+        .unwrap_err()
+        .reason,
         Reason::Held
     );
     let words = "release the inherited item after its review";
     f.prompt(1, words);
-    schedule::human_hold(
+    schedule::release_item(&f.store, &f.teams[1].root, &item, words, false).unwrap();
+    schedule::reserve(
         &f.store,
         &f.teams[1].root,
-        &json!({"item":item,"evidence":words}),
-        true,
+        &serde_json::from_value(args.clone()).unwrap(),
     )
+    .map(|r| json!(r))
     .unwrap();
-    schedule::reserve(&f.store, &f.teams[1].root, &args).unwrap();
 }
 
 #[test]
@@ -1290,7 +1301,7 @@ fn offer_and_adopt_reject_invalid_targets_and_noncommanders() {
             json!({"team":"a"})
         };
         assert_eq!(
-            schedule::call(&f.store, &QuietPager, &f.teams[1].worker, name, &args)
+            gaebu::mcp::schedule::call(&f.store, &f.teams[1].worker, name, &args)
                 .unwrap_err()
                 .reason,
             Reason::NoGrant
@@ -1480,9 +1491,8 @@ fn adoption_rechecks_same_words_from_a_new_prompt_under_the_state_lock() {
     let caller = f.teams[1].root.clone();
     let source = f.teams[0].id.clone();
     let worker = std::thread::spawn(move || {
-        schedule::call(
+        gaebu::mcp::schedule::call(
             &store,
-            &QuietPager,
             &caller,
             "schedule_adopt",
             &json!({"team":source,"evidence":words}),
@@ -1610,4 +1620,189 @@ fn repeated_handoff_accumulates_predecessors_and_retains_contract_reads() {
     )
     .unwrap();
     assert_eq!(duty.team, f.teams[0].id);
+}
+
+#[test]
+fn held_duty_shows_as_held_before_it_is_accepted() {
+    let f = Fixture::new();
+    let item = f.add("held before acceptance", &[]);
+    let dispatch = f.dispatch(&item);
+    let duty = dispatch["duty"].as_str().unwrap();
+    let ev = f.prompt(0, "hold this fixture duty until approval");
+    f.store
+        .transact(CLI_DEADLINE, |st| {
+            ops::root_hold(st, now_ms(), &ev, duty, "human approval")
+        })
+        .unwrap();
+    let st = f.store.read_current().unwrap();
+    let view = schedule_view::view(&f.store, &st, &f.teams[0].id).unwrap();
+    assert_eq!(view["items"][0]["stage"], "held", "{view}");
+    assert!(
+        view["items"][0]["reasons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|reason| reason.as_str().unwrap().contains("human approval")),
+        "{view}"
+    );
+    let card = gaebu::card::build(&st, &f.teams[0].worker_id, now_ms(), Some(now_ms())).unwrap();
+    assert_eq!(card.duties[0].stage, gaebu::stage::Stage::Held);
+    let actor = Actor {
+        member: f.teams[0].worker_id.clone(),
+        session_id: f.teams[0].worker.session_id.clone(),
+    };
+    let error = f
+        .store
+        .transact(CLI_DEADLINE, |st| {
+            ops::duty_respond(st, now_ms(), &actor, duty, None, true, None)
+        })
+        .unwrap_err();
+    assert_eq!(error.reason, Reason::Held);
+}
+
+#[test]
+fn releasing_an_item_without_a_hold_is_refused() {
+    let f = Fixture::new();
+    let item = f.add("never held", &[]);
+    let words = "release this item, it may continue";
+    f.prompt(0, words);
+    let error =
+        schedule::release_item(&f.store, &f.teams[0].root, &item, words, false).unwrap_err();
+    assert_eq!(error.reason, Reason::NotFound);
+}
+
+#[test]
+fn item_hold_refuses_words_older_than_purged_history() {
+    let f = Fixture::new();
+    let item = f.add("purged history", &[]);
+    let words = "hold this item until the next review";
+    f.prompt(0, words);
+    f.store
+        .transact(CLI_DEADLINE, |st| {
+            st.root_evidence_floor = u64::MAX;
+            Ok(())
+        })
+        .unwrap();
+    let error = schedule::hold_item(
+        &f.store,
+        &f.teams[0].root,
+        &item,
+        "next review",
+        words,
+        false,
+    )
+    .unwrap_err();
+    assert_eq!(error.reason, Reason::NoUserEvidence);
+}
+
+#[test]
+fn schedule_change_is_refused_when_the_session_changed_teams_while_waiting() {
+    let f = Fixture::new();
+    let words = "hold this item until the next review";
+    let item = f.add("raced", &[]);
+    f.prompt(0, words);
+    let before = fs::read(&f.path).unwrap();
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(f.path.with_file_name("schedule.md.lock"))
+        .unwrap();
+    lock.lock().unwrap();
+    std::thread::scope(|scope| {
+        let waiting = scope.spawn(|| {
+            schedule::hold_item(
+                &f.store,
+                &f.teams[0].root,
+                &item,
+                "next review",
+                words,
+                false,
+            )
+        });
+        // Normally long enough for the call to have read its team and to wait
+        // for the document. A slower call reads the new team instead, which
+        // has no such item or Schedule.
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        f.store
+            .transact(CLI_DEADLINE, |st| {
+                let old = authz::member_for_session(st, "root-a").unwrap().id.clone();
+                st.members.get_mut(&old).unwrap().binding.session_id = None;
+                let new = authz::member_for_session(st, "extra-b").unwrap().id.clone();
+                st.members.get_mut(&new).unwrap().binding.session_id = Some("root-a".into());
+                Ok(())
+            })
+            .unwrap();
+        lock.unlock().unwrap();
+        let reason = waiting.join().unwrap().unwrap_err().reason;
+        assert!(
+            matches!(reason, Reason::Conflict | Reason::NotFound),
+            "{reason:?}"
+        );
+    });
+    assert_eq!(fs::read(&f.path).unwrap(), before);
+}
+
+#[test]
+fn refused_init_leaves_no_file() {
+    let f = Fixture::new();
+    let second = f.path.with_file_name("second.md");
+    let error = schedule::register(&f.store, &f.teams[0].root, &second, true).unwrap_err();
+    assert_eq!(error.reason, Reason::Conflict);
+    assert!(!second.exists());
+}
+
+#[test]
+fn mcp_issues_a_duty_by_title_alias_or_id() {
+    let f = Fixture::new();
+    let worker = &f.teams[0].worker_id;
+    let seat = f.store.read_current().unwrap().members[worker].clone();
+    let references = [seat.title, seat.binding.alias, seat.id];
+    for assignee in &references {
+        f.mcp(
+            0,
+            "duty_issue",
+            json!({"assignee":assignee,"spec":{"intent":"i","outcome":"o","scope":["src/**"],"decision_rights":"r","escalate_on":[],"done_criteria":"d"}}),
+        );
+    }
+    let st = f.store.read_current().unwrap();
+    assert_eq!(st.duties.len(), references.len());
+    assert!(st.duties.values().all(|duty| &duty.assignee == worker));
+}
+
+#[test]
+fn stale_release_does_not_lift_a_newer_item_hold() {
+    let f = Fixture::new();
+    let item = f.add("held", &[]);
+    let stale = "release this item now please";
+    let normalized = evidence::normalize(stale);
+    f.store
+        .session(&f.teams[0].worker.session_id)
+        .append(
+            now_ms(),
+            EventKind::UserPrompt,
+            Some(evidence::sha256_hex(&normalized)),
+            Some(normalized),
+            None,
+        )
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    let words = "hold this item until the next review";
+    f.prompt(0, words);
+    schedule::hold_item(
+        &f.store,
+        &f.teams[0].root,
+        &item,
+        "next review",
+        words,
+        false,
+    )
+    .unwrap();
+    let error =
+        schedule::release_item(&f.store, &f.teams[0].worker, &item, stale, false).unwrap_err();
+    assert_eq!(error.reason, Reason::NoUserEvidence, "{error}");
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    let newer = "release this item, I reviewed it";
+    f.prompt(0, newer);
+    schedule::release_item(&f.store, &f.teams[0].root, &item, newer, false).unwrap();
 }

@@ -111,7 +111,7 @@ impl Fixture {
         }
     }
     fn call(&self, name: &str, args: Value) -> Result<Value> {
-        schedule::call(&self.store, &QuietPager, &self.root, name, &args)
+        gaebu::mcp::schedule::call(&self.store, &self.root, name, &args)
     }
     fn add(&self, title: &str, deps: &[&str]) -> String {
         self.call(
@@ -355,8 +355,8 @@ fn live_lease_defers() {
 fn unmaterialized_token_blocks() {
     let f = Fixture::new();
     let item = f.add("reserved", &[]);
-    let result = schedule::reserve(&f.store, &f.root, &json!({"item":item,"key":"reserved","assignee":f.worker_id,
-        "spec":{"intent":"test","outcome":"deliver","scope":["src/**"],"decision_rights":"internals","escalate_on":[],"done_criteria":"tests"}})).unwrap();
+    let result = schedule::reserve(&f.store, &f.root, &serde_json::from_value(json!({"item":item,"key":"reserved","assignee":f.worker_id,
+        "spec":{"intent":"test","outcome":"deliver","scope":["src/**"],"decision_rights":"internals","escalate_on":[],"done_criteria":"tests"}})).unwrap()).map(|r| json!(r)).unwrap();
     f.call("schedule_cancel", json!({"item":item,"reason":"cancel"}))
         .unwrap();
     assert_eq!(f.document().items.len(), 1);
@@ -741,9 +741,8 @@ fn move_registration_requires_missing_old_path_and_copied_archive() {
     )
     .unwrap();
     assert_eq!(
-        schedule::call(
+        gaebu::mcp::schedule::call(
             &f.store,
-            &QuietPager,
             &f.worker,
             "schedule_move",
             &json!({"path":destination})
@@ -963,9 +962,8 @@ fn move_registration_rejects_a_writer_with_an_old_registration() {
     let store = Store::open(f.store.home()).unwrap();
     let caller = f.root.clone();
     let worker = std::thread::spawn(move || {
-        schedule::call(
+        gaebu::mcp::schedule::call(
             &store,
-            &QuietPager,
             &caller,
             "schedule_add",
             &json!({"title":"stale write","scope":["src/**"]}),

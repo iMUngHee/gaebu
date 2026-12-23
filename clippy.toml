@@ -1,0 +1,5 @@
+# Measurements in tests are read from their output.
+allow-print-in-tests = true
+disallowed-methods = [
+    { path = "std::io::stdout", reason = "a stray line breaks the hook and MCP protocols; write to the stream you are given" },
+]

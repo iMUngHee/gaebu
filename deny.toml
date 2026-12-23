@@ -1,0 +1,34 @@
+# Read by `cargo deny`; run through `scripts/check.sh`.
+
+[graph]
+# Every target counts: the crate is built and released on all three systems.
+all-features = true
+
+[advisories]
+# Vulnerabilities, unmaintained and yanked crates all fail.
+unmaintained = "all"
+yanked = "deny"
+ignore = []
+
+[licenses]
+# Permissive licenses a statically linked binary can carry.
+allow = ["MIT", "Apache-2.0", "Unicode-3.0", "Unlicense"]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "deny"
+wildcards = "deny"
+# The development host links with the GNU toolchain's self-contained linker,
+# which cannot build C code or raw-dylib import libraries.
+deny = [
+    { crate = "cc", reason = "builds C code, which the development linker cannot; use a pure-Rust crate" },
+    { crate = "cmake", reason = "builds C code, which the development linker cannot; use a pure-Rust crate" },
+    { crate = "bindgen", reason = "needs C headers and libclang; use a pure-Rust crate" },
+    { crate = "windows-link", reason = "needs raw-dylib import libraries; use a crate version without it" },
+    { crate = "windows-sys:>=0.60", reason = "needs raw-dylib import libraries; stay below 0.60" },
+    { crate = "getrandom", reason = "pulls raw-dylib import libraries on Windows; derive ids from state instead" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

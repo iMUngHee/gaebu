@@ -359,6 +359,29 @@ pub enum DutyStatus {
     HandedOff,
 }
 
+impl DutyStatus {
+    /// Work is still owed: neither finished, declined, cancelled nor handed off.
+    pub fn is_open(self) -> bool {
+        matches!(
+            self,
+            DutyStatus::Proposed | DutyStatus::Accepted | DutyStatus::Blocked
+        )
+    }
+
+    /// The status as it is stored and as text output names it.
+    pub fn word(self) -> &'static str {
+        match self {
+            DutyStatus::Proposed => "proposed",
+            DutyStatus::Accepted => "accepted",
+            DutyStatus::Declined => "declined",
+            DutyStatus::Blocked => "blocked",
+            DutyStatus::Done => "done",
+            DutyStatus::Cancelled => "cancelled",
+            DutyStatus::HandedOff => "handed_off",
+        }
+    }
+}
+
 /// 소임: an outcome-level commitment.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Duty {

@@ -389,7 +389,7 @@ fn legacy_sighting_defaults_pending_throttle_fields() {
     assert_eq!(stored.pending_checked_rev, Some(2));
 }
 
-// ----- schema v2 migration (plan gaebu-v0-2, Decisions 12–12d) -----
+// ----- schema v2 migration -----
 
 const V1: &str = include_str!("fixtures/state-v1.json");
 const FUTURE: &str = r#"{"schema_version":7,"teams":"a newer shape this model cannot parse"}"#;
@@ -860,6 +860,7 @@ fn state_v4_archives_become_segment_one() {
         &worker,
         DutySpec {
             outcome: "legacy contract".into(),
+            done_criteria: "tests pass".into(),
             ..Default::default()
         },
     )

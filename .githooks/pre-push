@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Runs the fast gate on what is pushed. Enable once per clone:
+#   git config core.hooksPath .githooks
+set -uo pipefail
+root=$(git rev-parse --show-toplevel) || exit 1
+cd "$root" || exit 1
+
+pushes=false
+while read -r _ sha _ _; do
+  [[ "$sha" =~ ^0+$ ]] && continue # deleting a remote ref
+  pushes=true
+  # The gate reads the working tree, so the tree must be the commit pushed.
+  if [ "$(git rev-parse "$sha^{commit}")" != "$(git rev-parse HEAD)" ]; then
+    echo "pre-push: check out the commit you push; the gate reads the working tree" >&2
+    exit 1
+  fi
+done
+$pushes || exit 0
+if [ -n "$(git status --porcelain)" ]; then
+  echo "pre-push: commit or remove local changes; the gate reads the working tree" >&2
+  exit 1
+fi
+# Git points these at this repository; tests that run git must not inherit them.
+unset $(git rev-parse --local-env-vars)
+exec scripts/check.sh --fast

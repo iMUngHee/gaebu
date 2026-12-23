@@ -215,9 +215,8 @@ impl World {
         let bu = self.store.read().unwrap().members[&self.id("boss")]
             .bu
             .clone();
-        schedule::call(
+        gaebu::mcp::schedule::call(
             &self.store,
-            &self.pager,
             &self.caller(),
             "schedule_add",
             &json!({"title":title,"scope":["src/**"],"owner_bu":bu}),
@@ -744,19 +743,21 @@ fn ready_item_key_names_its_master() {
 fn report_renders_one_line_per_finding() {
     let w = World::new();
     let report = stalled::find(&w.store, &w.pager, AFTER, w.now).unwrap();
-    assert!(stalled::render(&report).contains("발견 없음"));
+    assert!(stalled::render(&report, w.now).contains("발견 없음"));
 
     let duty = w.accepted("aide");
     w.stops("aide", 30);
     let report = stalled::find(&w.store, &w.pager, AFTER, w.now).unwrap();
     assert_eq!(report.after_minutes, 10);
-    let text = stalled::render(&report);
+    let text = stalled::render(&report, w.now);
     assert!(text.contains("1건"), "{text}");
     let line = text.lines().nth(1).unwrap();
     assert!(line.contains("idle_after_stop"), "{line}");
     assert!(line.contains(&duty), "{line}");
     assert!(line.contains("→ boss"), "{line}");
     assert!(line.contains(&report.findings[0].key), "{line}");
+    assert!(line.contains(&report.findings[0].team_name), "{line}");
+    assert!(line.contains("30분째"), "{line}");
 }
 
 #[test]
@@ -1724,9 +1725,8 @@ fn item_findings_still_go_to_the_manager_first() {
 impl World {
     /// A Schedule item owned by `bu`.
     fn item_of(&self, title: &str, bu: &str) -> String {
-        schedule::call(
+        gaebu::mcp::schedule::call(
             &self.store,
-            &self.pager,
             &self.caller(),
             "schedule_add",
             &json!({"title":title,"scope":["src/**"],"owner_bu":bu}),
@@ -1907,9 +1907,8 @@ impl World {
             session_id: format!("s-{by}"),
             ..self.caller()
         };
-        schedule::call(
+        gaebu::mcp::schedule::call(
             &self.store,
-            &self.pager,
             &caller,
             "schedule_update",
             &json!({"item":item,"priority":priority}),
