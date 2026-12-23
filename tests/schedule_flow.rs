@@ -5,7 +5,6 @@ use gaebu::{
     identity::{Caller, Source as CallerSource},
     model::*,
     ops::{self, SeedSpec},
-    pager::{HostStatus, Pager, WhoAmI},
     schedule, schedule_view,
     store::{CLI_DEADLINE, EventKind, Store},
 };
@@ -25,23 +24,6 @@ struct Fixture {
     worker: Caller,
     bu: String,
     worker_id: String,
-}
-struct QuietPager;
-impl Pager for QuietPager {
-    fn whoami(&self, session: Option<&str>) -> Result<WhoAmI> {
-        Ok(WhoAmI {
-            session_id: session.unwrap_or("root-session").into(),
-            via: "native".into(),
-            alias: None,
-            tool: None,
-        })
-    }
-    fn hosts(&self) -> Result<gaebu::pager::Hosts> {
-        Ok(gaebu::pager::Hosts::all(HostStatus::Unknown))
-    }
-    fn send(&self, _: &gaebu::pager::Message<'_>) -> Result<()> {
-        Ok(())
-    }
 }
 impl Fixture {
     fn new() -> Self {
@@ -108,7 +90,7 @@ impl Fixture {
         }
     }
     fn call(&self, name: &str, args: Value) -> Result<Value> {
-        schedule::call(&self.store, &QuietPager, &self.root, name, &args)
+        gaebu::mcp::schedule::call(&self.store, &self.root, name, &args)
     }
     /// The human types `words` into the commander's session.
     fn says(&self, words: &str) {
@@ -222,9 +204,8 @@ fn dependency_waits_for_master_signoff_and_cancel_does_not_complete_it() {
         Reason::Conflict
     );
     assert_eq!(
-        schedule::call(
+        gaebu::mcp::schedule::call(
             &f.store,
-            &QuietPager,
             &f.worker,
             "schedule_complete",
             &json!({"item":first,"evidence":"done"})
@@ -383,7 +364,13 @@ fn reserved_only_assignment_recovers_once_and_abandoned_token_never_replays() {
     let f = Fixture::new();
     let item = f.add("recoverable", &[]);
     let args = json!({"item":item,"key":"api","assignee":f.worker_id,"spec":{"intent":"why","outcome":"result","scope":["src/**"],"decision_rights":"internals","escalate_on":[],"done_criteria":"tests"}});
-    let reserved = schedule::reserve(&f.store, &f.root, &args).unwrap();
+    let reserved = schedule::reserve(
+        &f.store,
+        &f.root,
+        &serde_json::from_value(args.clone()).unwrap(),
+    )
+    .map(|r| json!(r))
+    .unwrap();
     assert!(f.store.read_current().unwrap().duties.is_empty());
     let shown = f.call("schedule_show", json!({})).unwrap();
     assert_eq!(shown["items"][0]["stage"], "dispatching");
@@ -402,7 +389,13 @@ fn reserved_only_assignment_recovers_once_and_abandoned_token_never_replays() {
     let other = f.add("abandoned", &[]);
     let mut args = args.clone();
     args["item"] = json!(other);
-    let pending = schedule::reserve(&f.store, &f.root, &args).unwrap();
+    let pending = schedule::reserve(
+        &f.store,
+        &f.root,
+        &serde_json::from_value(args.clone()).unwrap(),
+    )
+    .map(|r| json!(r))
+    .unwrap();
     f.store
         .transact(CLI_DEADLINE, |st| {
             st.members.get_mut(&f.worker_id).unwrap().status = MemberStatus::Dismissed;
@@ -437,7 +430,7 @@ fn reserved_only_assignment_recovers_once_and_abandoned_token_never_replays() {
 fn corrupt_current_with_valid_previous_cannot_prove_dispatch_absent() {
     let f = Fixture::new();
     let item = f.add("work", &[]);
-    let reserved=schedule::reserve(&f.store,&f.root,&json!({"item":item,"key":"api","assignee":f.worker_id,"spec":{"intent":"why","outcome":"result","scope":["src/**"],"decision_rights":"internals","escalate_on":[],"done_criteria":"tests"}})).unwrap();
+    let reserved=schedule::reserve(&f.store, &f.root, &serde_json::from_value(json!({"item":item,"key":"api","assignee":f.worker_id,"spec":{"intent":"why","outcome":"result","scope":["src/**"],"decision_rights":"internals","escalate_on":[],"done_criteria":"tests"}})).unwrap()).map(|r| json!(r)).unwrap();
     let state_path = f.store.home().join("state.json");
     fs::copy(&state_path, f.store.home().join("state.prev.json")).unwrap();
     fs::write(&state_path, b"corrupt-current").unwrap();
@@ -478,9 +471,8 @@ fn separate_manager_can_route_work_but_cannot_command_sibling_worker() {
         .reason,
         Reason::NoGrant
     );
-    let item = schedule::call(
+    let item = gaebu::mcp::schedule::call(
         &f.store,
-        &QuietPager,
         &manager,
         "schedule_add",
         &json!({"title":"routed","scope":["src/**"],"owner_bu":f.bu}),
@@ -489,11 +481,10 @@ fn separate_manager_can_route_work_but_cannot_command_sibling_worker() {
         .as_str()
         .unwrap()
         .to_string();
-    assert_eq!(schedule::call(&f.store,&QuietPager,&manager,"schedule_dispatch",&json!({"item":item,"key":"api","assignee":f.worker_id,"spec":{"intent":"why","outcome":"result","scope":["src/**"],"decision_rights":"internals","escalate_on":[],"done_criteria":"tests"}})).unwrap_err().reason,Reason::NoGrant);
+    assert_eq!(gaebu::mcp::schedule::call(&f.store, &manager, "schedule_dispatch", &json!({"item":item,"key":"api","assignee":f.worker_id,"spec":{"intent":"why","outcome":"result","scope":["src/**"],"decision_rights":"internals","escalate_on":[],"done_criteria":"tests"}})).unwrap_err().reason,Reason::NoGrant);
     assert_eq!(
-        schedule::call(
+        gaebu::mcp::schedule::call(
             &f.store,
-            &QuietPager,
             &manager,
             "schedule_add",
             &json!({"title":"outside","scope":["docs/**"]})
@@ -537,13 +528,7 @@ fn hold_blocks_scheduled_execution_but_allows_independent_lease_and_cleanup() {
             None,
         )
         .unwrap();
-    schedule::human_hold(
-        &f.store,
-        &f.root,
-        &json!({"item":item,"until":"I review it","evidence":prompt}),
-        false,
-    )
-    .unwrap();
+    schedule::hold_item(&f.store, &f.root, &item, "I review it", prompt, false).unwrap();
     assert_eq!(
         schedule::transaction(&f.store, &f.worker, |st, actor| ops::duty_progress(
             st,
@@ -664,7 +649,7 @@ fn recovery_preserves_verified_source_after_prompt_log_rolls_away() {
             None,
         )
         .unwrap();
-    let reserved=schedule::reserve(&f.store,&f.root,&json!({"item":item,"key":"source","assignee":f.worker_id,"spec":{"intent":"why","outcome":"result","scope":["src/**"],"decision_rights":"internals","escalate_on":[],"done_criteria":"tests","source_quote":prompt}})).unwrap();
+    let reserved=schedule::reserve(&f.store, &f.root, &serde_json::from_value(json!({"item":item,"key":"source","assignee":f.worker_id,"spec":{"intent":"why","outcome":"result","scope":["src/**"],"decision_rights":"internals","escalate_on":[],"done_criteria":"tests","source_quote":prompt}})).unwrap()).map(|r| json!(r)).unwrap();
     let source = schedule::read_document(&f.path).unwrap().schedule.items[0].dispatches[0]
         .source
         .clone()
@@ -716,7 +701,7 @@ fn concurrent_same_key_dispatch_creates_one_runtime_duty() {
                 threads.spawn(move || {
                     let store = Store::open(home).unwrap();
                     barrier.wait();
-                    schedule::call(&store, &QuietPager, &caller, "schedule_dispatch", &args)
+                    gaebu::mcp::schedule::call(&store, &caller, "schedule_dispatch", &args)
                 })
             })
             .collect();
@@ -1176,7 +1161,7 @@ fn schedule_dispatch_child() {
         source: CallerSource::PagerNative,
         alias: None,
     };
-    schedule::call(&store,&QuietPager,&caller,"schedule_dispatch",&json!({"item":item,"key":"api","assignee":worker,"spec":{"intent":"why","outcome":"result","scope":["src/**"],"decision_rights":"internals","escalate_on":[],"done_criteria":"tests"}})).unwrap();
+    gaebu::mcp::schedule::call(&store, &caller, "schedule_dispatch", &json!({"item":item,"key":"api","assignee":worker,"spec":{"intent":"why","outcome":"result","scope":["src/**"],"decision_rights":"internals","escalate_on":[],"done_criteria":"tests"}})).unwrap();
 }
 
 #[test]

@@ -681,7 +681,7 @@ fn claimed_notice_is_retried_after_a_stale_claim_and_not_lost() {
             Ok(())
         })
         .unwrap();
-    gaebu::cli::flush_outbox(&store, &pager);
+    gaebu::outbox::flush(&store, &pager);
     let sent: Vec<String> = pager
         .sent
         .borrow()
@@ -819,7 +819,7 @@ fn undelivered_seat_notice_is_recorded() {
     assert_eq!(st.outbox[0].target, "nawi");
     assert_eq!(st.outbox[0].attempts, 1);
     for _ in 0..9 {
-        gaebu::cli::flush_outbox(&store, &pager);
+        gaebu::outbox::flush(&store, &pager);
     }
     let st = store.read().unwrap();
     assert!(st.outbox.is_empty());
@@ -1682,9 +1682,9 @@ fn notice_carries_event_and_kind() {
 
     // pager refuses the first attempt; the retry names the same event.
     pager.refuse.set(true);
-    gaebu::cli::flush_outbox(&store, &pager);
+    gaebu::outbox::flush(&store, &pager);
     pager.refuse.set(false);
-    gaebu::cli::flush_outbox(&store, &pager);
+    gaebu::outbox::flush(&store, &pager);
     let attempts = pager.attempts.borrow().clone();
     assert_eq!(attempts.len(), 2);
     assert_eq!(attempts[0], attempts[1]);
@@ -1697,7 +1697,7 @@ fn notice_carries_event_and_kind() {
     // The same notice without its kind, as an older binary would leave it,
     // is a different event: pager refuses one event sent with two kinds.
     queue_notice(&store, "n-stop", NoticeKind::Update);
-    gaebu::cli::flush_outbox(&store, &pager);
+    gaebu::outbox::flush(&store, &pager);
     let (resent, kind) = pager.attempts.borrow().last().unwrap().clone();
     assert_eq!(kind, NoticeKind::Update);
     assert_ne!(&resent, event);

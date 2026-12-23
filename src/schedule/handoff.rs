@@ -1,4 +1,4 @@
-use super::commands::Input;
+use super::request::{Adopt, Offer};
 use super::runtime;
 use super::*;
 use crate::{
@@ -15,7 +15,8 @@ fn team<'a>(st: &'a State, value: &str) -> Result<&'a Team> {
         .ok_or_else(|| Error::new(Reason::NotFound, "team not found"))
 }
 
-pub(super) fn offer(store: &Store, caller: &Caller, args: &Input) -> Result<Value> {
+/// Offer the commander's registered Schedule to another team, or withdraw it.
+pub fn offer(store: &Store, caller: &Caller, args: &Offer) -> Result<Value> {
     if args.withdraw == args.to.is_some() {
         return Err(invalid("choose exactly one of to or withdraw"));
     }
@@ -23,15 +24,11 @@ pub(super) fn offer(store: &Store, caller: &Caller, args: &Input) -> Result<Valu
         let actor = identity::actor(st, caller)?;
         let owner = st.members[&actor.member].team.clone();
         runtime::commander(st, &actor, &owner)?;
-        let target = if args.withdraw {
-            None
-        } else {
-            let target = team(st, args.to.as_deref().unwrap())?;
-            if target.id == owner || target.status != TeamStatus::Active {
-                return Err(conflict("offer target must be another active team"));
-            }
-            Some(target.id.clone())
-        };
+        let target = args.to.as_deref().map(|name| team(st, name)).transpose()?;
+        if target.is_some_and(|t| t.id == owner || t.status != TeamStatus::Active) {
+            return Err(conflict("offer target must be another active team"));
+        }
+        let target = target.map(|t| t.id.clone());
         let registration = st
             .schedules
             .get_mut(&owner)
@@ -80,7 +77,8 @@ fn source_holds(st: &State, source: &str, schedule_id: &str) -> Vec<SourceHold> 
         .collect()
 }
 
-pub(super) fn adopt(store: &Store, caller: &Caller, args: &Input) -> Result<Value> {
+/// Take over a team's whole Schedule, or an unregistered document.
+pub fn adopt(store: &Store, caller: &Caller, args: &Adopt) -> Result<Value> {
     if args.team.is_some() == args.path.is_some() {
         return Err(invalid("choose exactly one of team or path"));
     }

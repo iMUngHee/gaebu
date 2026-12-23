@@ -135,13 +135,7 @@ impl Fixture {
         }
     }
     fn call(&self, side: usize, name: &str, args: Value) -> Result<Value> {
-        schedule::call(
-            &self.store,
-            &QuietPager,
-            &self.teams[side].root,
-            name,
-            &args,
-        )
+        gaebu::mcp::schedule::call(&self.store, &self.teams[side].root, name, &args)
     }
     fn add(&self, title: &str, deps: &[&str]) -> String {
         self.call(
@@ -416,8 +410,9 @@ fn holds_require_evidence() {
             schedule::reserve(
                 &f.store,
                 &f.teams[0].root,
-                &f.dispatch_args(0, &item, "work"),
+                &serde_json::from_value(f.dispatch_args(0, &item, "work")).unwrap(),
             )
+            .map(|r| json!(r))
             .unwrap()
         } else {
             f.dispatch(&item)
@@ -588,8 +583,9 @@ fn hold_set_between_attempts_is_kept() {
             schedule::reserve(
                 &f.store,
                 &f.teams[0].root,
-                &f.dispatch_args(0, &item, "work"),
+                &serde_json::from_value(f.dispatch_args(0, &item, "work")).unwrap(),
             )
+            .map(|r| json!(r))
             .unwrap()
         };
         f.offer(1);
@@ -803,14 +799,16 @@ fn handoff_records_the_adopter_and_notifies_the_source() {
     let item = f.add("transfer", &[]);
     f.dispatch(&item);
     f.offer(1);
+    gaebu::outbox::flush(&f.store, &QuietPager);
     let pager = NoticePager(std::cell::RefCell::new(vec![]));
-    schedule::call(
-        &f.store,
-        &pager,
-        &f.teams[1].root,
-        "schedule_adopt",
-        &json!({"team":f.teams[0].id}),
-    )
+    gaebu::command::change(&f.store, &pager, || {
+        gaebu::mcp::schedule::call(
+            &f.store,
+            &f.teams[1].root,
+            "schedule_adopt",
+            &json!({"team":f.teams[0].id}),
+        )
+    })
     .unwrap();
     let mut targets = pager.0.into_inner();
     targets.sort();
@@ -1036,10 +1034,12 @@ fn handoff_preserves_item_hold_until_human_release() {
     let old = f.dispatch(&item);
     let words = "hold this item until the next review";
     f.prompt(0, words);
-    schedule::human_hold(
+    schedule::hold_item(
         &f.store,
         &f.teams[0].root,
-        &json!({"item":item,"until":"next review","evidence":words}),
+        &item,
+        "next review",
+        words,
         false,
     )
     .unwrap();
@@ -1061,21 +1061,26 @@ fn handoff_preserves_item_hold_until_human_release() {
     let mut args = f.dispatch_args(1, &item, "work");
     args["predecessor"] = old["token"].clone();
     assert_eq!(
-        schedule::reserve(&f.store, &f.teams[1].root, &args)
-            .unwrap_err()
-            .reason,
+        schedule::reserve(
+            &f.store,
+            &f.teams[1].root,
+            &serde_json::from_value(args.clone()).unwrap()
+        )
+        .map(|r| json!(r))
+        .unwrap_err()
+        .reason,
         Reason::Held
     );
     let words = "release the inherited item after its review";
     f.prompt(1, words);
-    schedule::human_hold(
+    schedule::release_item(&f.store, &f.teams[1].root, &item, words, false).unwrap();
+    schedule::reserve(
         &f.store,
         &f.teams[1].root,
-        &json!({"item":item,"evidence":words}),
-        true,
+        &serde_json::from_value(args.clone()).unwrap(),
     )
+    .map(|r| json!(r))
     .unwrap();
-    schedule::reserve(&f.store, &f.teams[1].root, &args).unwrap();
 }
 
 #[test]
@@ -1290,7 +1295,7 @@ fn offer_and_adopt_reject_invalid_targets_and_noncommanders() {
             json!({"team":"a"})
         };
         assert_eq!(
-            schedule::call(&f.store, &QuietPager, &f.teams[1].worker, name, &args)
+            gaebu::mcp::schedule::call(&f.store, &f.teams[1].worker, name, &args)
                 .unwrap_err()
                 .reason,
             Reason::NoGrant
@@ -1480,9 +1485,8 @@ fn adoption_rechecks_same_words_from_a_new_prompt_under_the_state_lock() {
     let caller = f.teams[1].root.clone();
     let source = f.teams[0].id.clone();
     let worker = std::thread::spawn(move || {
-        schedule::call(
+        gaebu::mcp::schedule::call(
             &store,
-            &QuietPager,
             &caller,
             "schedule_adopt",
             &json!({"team":source,"evidence":words}),
@@ -1656,13 +1660,8 @@ fn releasing_an_item_without_a_hold_is_refused() {
     let item = f.add("never held", &[]);
     let words = "release this item, it may continue";
     f.prompt(0, words);
-    let error = schedule::human_hold(
-        &f.store,
-        &f.teams[0].root,
-        &json!({"item":item,"evidence":words}),
-        true,
-    )
-    .unwrap_err();
+    let error =
+        schedule::release_item(&f.store, &f.teams[0].root, &item, words, false).unwrap_err();
     assert_eq!(error.reason, Reason::NotFound);
 }
 
@@ -1678,10 +1677,12 @@ fn item_hold_refuses_words_older_than_purged_history() {
             Ok(())
         })
         .unwrap();
-    let error = schedule::human_hold(
+    let error = schedule::hold_item(
         &f.store,
         &f.teams[0].root,
-        &json!({"item":item,"until":"next review","evidence":words}),
+        &item,
+        "next review",
+        words,
         false,
     )
     .unwrap_err();
@@ -1704,10 +1705,12 @@ fn schedule_change_is_refused_when_the_session_changed_teams_while_waiting() {
     lock.lock().unwrap();
     std::thread::scope(|scope| {
         let waiting = scope.spawn(|| {
-            schedule::human_hold(
+            schedule::hold_item(
                 &f.store,
                 &f.teams[0].root,
-                &json!({"item":item,"until":"next review","evidence":words}),
+                &item,
+                "next review",
+                words,
                 false,
             )
         });
@@ -1780,29 +1783,20 @@ fn stale_release_does_not_lift_a_newer_item_hold() {
     std::thread::sleep(std::time::Duration::from_millis(5));
     let words = "hold this item until the next review";
     f.prompt(0, words);
-    schedule::human_hold(
+    schedule::hold_item(
         &f.store,
         &f.teams[0].root,
-        &json!({"item":item,"until":"next review","evidence":words}),
+        &item,
+        "next review",
+        words,
         false,
     )
     .unwrap();
-    let error = schedule::human_hold(
-        &f.store,
-        &f.teams[0].worker,
-        &json!({"item":item,"evidence":stale}),
-        true,
-    )
-    .unwrap_err();
+    let error =
+        schedule::release_item(&f.store, &f.teams[0].worker, &item, stale, false).unwrap_err();
     assert_eq!(error.reason, Reason::NoUserEvidence, "{error}");
     std::thread::sleep(std::time::Duration::from_millis(5));
     let newer = "release this item, I reviewed it";
     f.prompt(0, newer);
-    schedule::human_hold(
-        &f.store,
-        &f.teams[0].root,
-        &json!({"item":item,"evidence":newer}),
-        true,
-    )
-    .unwrap();
+    schedule::release_item(&f.store, &f.teams[0].root, &item, newer, false).unwrap();
 }

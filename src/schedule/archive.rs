@@ -1246,7 +1246,11 @@ mod tests {
         handoff::adopt(
             &store,
             &caller,
-            &commands::Input::parse(&json!({"path":schedule_path,"evidence":quote})).unwrap(),
+            &request::Adopt {
+                path: Some(schedule_path.clone()),
+                evidence: Some(quote.into()),
+                ..Default::default()
+            },
         )
         .unwrap();
         // Registration canonicalizes the path; injected failures match the
@@ -1288,8 +1292,11 @@ mod tests {
         let original = fs::read(&schedule_path).unwrap();
         let failed = crate::archive::segment_path(&path(&schedule_path), head.segments[1].n);
         crate::archive::FAILED_UNLINK.with_borrow_mut(|value| *value = Some(failed));
-        let args = commands::Input::parse(&json!({"heal":true})).unwrap();
-        let result = operations::mutate(&store, &caller, "schedule_archive", &args).unwrap();
+        let args = request::ArchiveHistory {
+            heal: true,
+            ..Default::default()
+        };
+        let result = operations::archive_history(&store, &caller, &args).unwrap();
         crate::archive::FAILED_UNLINK.with_borrow_mut(|value| *value = None);
         assert_eq!(result["healed"]["segments"], 1);
         assert_eq!(result["expired"]["segments"], 0);
@@ -1297,7 +1304,7 @@ mod tests {
         assert!(result["heal_deferred"].is_string());
         assert_eq!(result["retired"], json!([]));
         assert_eq!(fs::read(&schedule_path).unwrap(), original);
-        let retry = operations::mutate(&store, &caller, "schedule_archive", &args).unwrap();
+        let retry = operations::archive_history(&store, &caller, &args).unwrap();
         assert_eq!(retry["healed"]["segments"], 1);
         assert_eq!(retry["expired"]["segments"], 2);
         assert_eq!(retry["retired"], json!(["w-5"]));
@@ -1329,8 +1336,11 @@ mod tests {
         crate::archive::FAILED_UNLINK.with_borrow_mut(|value| {
             *value = Some(crate::archive::segment_path(&path(&schedule_path), 3))
         });
-        let args = commands::Input::parse(&json!({"heal":true})).unwrap();
-        let result = operations::mutate(&store, &caller, "schedule_archive", &args).unwrap();
+        let args = request::ArchiveHistory {
+            heal: true,
+            ..Default::default()
+        };
+        let result = operations::archive_history(&store, &caller, &args).unwrap();
         crate::archive::FAILED_UNLINK.with_borrow_mut(|value| *value = None);
         assert_eq!(
             result["healed"],
@@ -1359,8 +1369,11 @@ mod tests {
             document.schedule.revision = u64::MAX;
             let json = serde_json::to_string(&document.schedule).unwrap();
             fs::write(&schedule_path, format!("{MARKER}\n```json\n{json}\n```\n")).unwrap();
-            let args = commands::Input::parse(&json!({"heal":true})).unwrap();
-            let error = operations::mutate(&store, &caller, "schedule_archive", &args).unwrap_err();
+            let args = request::ArchiveHistory {
+                heal: true,
+                ..Default::default()
+            };
+            let error = operations::archive_history(&store, &caller, &args).unwrap_err();
             assert!(
                 error
                     .message
@@ -1380,7 +1393,7 @@ mod tests {
             recovered
                 .save(&schedule_path, Instant::now() + crate::store::CLI_DEADLINE)
                 .unwrap();
-            let retry = operations::mutate(&store, &caller, "schedule_archive", &args).unwrap();
+            let retry = operations::archive_history(&store, &caller, &args).unwrap();
             assert_eq!(retry["healed"]["segments"], 0);
             assert_eq!(retry["expired"]["segments"], if unlisted { 2 } else { 3 });
             fs::remove_dir_all(fixture_root).unwrap();

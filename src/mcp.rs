@@ -4,9 +4,11 @@
 
 use crate::pager::Pager;
 use crate::store::Store;
-use crate::{Error, Reason, Result, board, card, identity, model, ops};
+use crate::{Error, Reason, Result, board, card, command, identity, model, ops};
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};
+
+pub mod schedule;
 
 pub const PROTOCOL_VERSION: &str = "2025-06-18";
 
@@ -122,7 +124,7 @@ fn tools() -> Vec<Value> {
         "name":name,"description":description,
         "inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false}
     })).collect();
-    list.extend(crate::schedule::tools());
+    list.extend(schedule::tools());
     list
 }
 
@@ -200,132 +202,129 @@ fn call(
         }
     }
     let caller = identity::for_mcp(pager, store, thread)?;
-    if let Err(e) = identity::refresh_bindings(store, pager) {
-        if !matches!(name, "me" | "board" | "duty_get" | "schedule_show") {
-            return Err(Error::new(
-                Reason::Busy,
-                format!("binding refresh failed: {e}"),
-            ));
+    if matches!(name, "me" | "board" | "duty_get" | "schedule_show") {
+        if let Err(e) = identity::refresh_bindings(store, pager) {
+            eprintln!("gaebu: MCP binding refresh: {e}");
         }
-        eprintln!("gaebu: MCP binding refresh: {e}");
+        return read(name, args, store, &caller);
     }
-    let now = model::now_ms();
     if name.starts_with("schedule_") {
-        return crate::schedule::call(store, pager, &caller, name, args);
+        return command::change(store, pager, || schedule::call(store, &caller, name, args));
     }
     if name == "compact" {
-        return crate::schedule::compact(store, &caller, args["heal"].as_bool().unwrap_or(false));
+        return command::change(store, pager, || {
+            crate::schedule::compact(store, &caller, args["heal"].as_bool().unwrap_or(false))
+        });
     }
-    if matches!(name, "me" | "board" | "duty_get") {
-        let st = store.read_view()?;
-        if name == "duty_get" {
-            return serde_json::to_value(crate::compact::full_duty(
-                store,
-                &st,
-                &caller.session_id,
-                required(args, "duty")?,
-            )?)
-            .map_err(|e| Error::new(Reason::InvalidArgument, e.to_string()));
+    let outcome = command::member(store, pager, &caller, |st, now, actor| match name {
+        "bu_form" => {
+            let spec = serde_json::from_value(args["spec"].clone())
+                .map_err(|e| Error::new(Reason::InvalidArgument, e.to_string()))?;
+            ops::bu_form(st, now, actor, &spec)
         }
-        let member = crate::authz::bound_seat(&st, &caller.session_id)
-            .ok_or_else(|| Error::new(Reason::NotMember, "session has no member"))?;
-        if name == "me" {
-            let seen = store.session(&caller.session_id).sighting()?.last_seen;
-            let mut card = card::build(&st, &member.id, now, seen)
-                .ok_or_else(|| Error::new(Reason::NotMember, "no card"))?;
-            card::enrich(store, &st, &mut card);
-            return serde_json::to_value(card)
-                .map_err(|e| Error::new(Reason::InvalidArgument, e.to_string()));
+        "duty_issue" => {
+            let mut spec = serde_json::from_value(args["spec"].clone())
+                .map_err(|e| Error::new(Reason::InvalidArgument, e.to_string()))?;
+            crate::evidence::attach_source(store, &actor.session_id, &mut spec)?;
+            let team = st.members[&actor.member].team.clone();
+            let assignee =
+                crate::authz::resolve_member(st, Some(&team), required(args, "assignee")?)?;
+            ops::duty_issue(st, now, actor, &assignee, spec)
         }
-        let mut view = board::board(&st, now, Some(&member.team), &|sid| store.last_seen(sid));
-        board::enrich(store, &st, &mut view);
-        return serde_json::to_value(view)
-            .map_err(|e| Error::new(Reason::InvalidArgument, e.to_string()));
-    }
-    let outcome = crate::schedule::transaction(store, &caller, |st, actor| {
-        ops::expire_leases(st, now);
-        match name {
-            "bu_form" => {
-                let spec = serde_json::from_value(args["spec"].clone())
+        "duty_accept" | "duty_decline" => ops::duty_respond(
+            st,
+            now,
+            actor,
+            required(args, "duty")?,
+            args["version"].as_u64(),
+            name == "duty_accept",
+            args["note"].as_str(),
+        ),
+        "duty_done" => ops::duty_progress(
+            st,
+            now,
+            actor,
+            required(args, "duty")?,
+            model::DutyStatus::Done,
+            args["note"].as_str(),
+        ),
+        "lease_acquire" => {
+            let mode = match args["mode"].as_str().unwrap_or("exclusive") {
+                "exclusive" => model::LeaseMode::Exclusive,
+                "shared" => model::LeaseMode::Shared,
+                _ => return Err(Error::new(Reason::InvalidArgument, "invalid lease mode")),
+            };
+            ops::lease_acquire(
+                st,
+                now,
+                actor,
+                required(args, "key")?,
+                mode,
+                args["ttl_ms"].as_u64(),
+                args["reason"].as_str().unwrap_or(""),
+            )
+        }
+        "lease_release" => ops::lease_release(st, now, actor, required(args, "lease")?),
+        "escalate" => ops::escalate(
+            st,
+            now,
+            actor,
+            args["duty"].as_str(),
+            required(args, "question")?,
+        ),
+        "escalation_answer" => ops::escalation_answer(
+            st,
+            now,
+            actor,
+            required(args, "escalation")?,
+            required(args, "answer")?,
+        ),
+        "escalation_withdraw" => ops::escalation_withdraw(
+            st,
+            now,
+            actor,
+            required(args, "escalation")?,
+            args["note"].as_str(),
+        ),
+        "record_add" => {
+            let kind = serde_json::from_value(args.get("kind").cloned().unwrap_or(json!("note")))
+                .map_err(|e| Error::new(Reason::InvalidArgument, e.to_string()))?;
+            let refs: Vec<String> =
+                serde_json::from_value(args.get("refs").cloned().unwrap_or(json!([])))
                     .map_err(|e| Error::new(Reason::InvalidArgument, e.to_string()))?;
-                ops::bu_form(st, now, actor, &spec)
-            }
-            "duty_issue" => {
-                let mut spec = serde_json::from_value(args["spec"].clone())
-                    .map_err(|e| Error::new(Reason::InvalidArgument, e.to_string()))?;
-                crate::evidence::attach_source(store, &actor.session_id, &mut spec)?;
-                let team = st.members[&actor.member].team.clone();
-                let assignee =
-                    crate::authz::resolve_member(st, Some(&team), required(args, "assignee")?)?;
-                ops::duty_issue(st, now, actor, &assignee, spec)
-            }
-            "duty_accept" | "duty_decline" => ops::duty_respond(
-                st,
-                now,
-                actor,
-                required(args, "duty")?,
-                args["version"].as_u64(),
-                name == "duty_accept",
-                args["note"].as_str(),
-            ),
-            "duty_done" => ops::duty_progress(
-                st,
-                now,
-                actor,
-                required(args, "duty")?,
-                model::DutyStatus::Done,
-                args["note"].as_str(),
-            ),
-            "lease_acquire" => {
-                let mode = match args["mode"].as_str().unwrap_or("exclusive") {
-                    "exclusive" => model::LeaseMode::Exclusive,
-                    "shared" => model::LeaseMode::Shared,
-                    _ => return Err(Error::new(Reason::InvalidArgument, "invalid lease mode")),
-                };
-                ops::lease_acquire(
-                    st,
-                    now,
-                    actor,
-                    required(args, "key")?,
-                    mode,
-                    args["ttl_ms"].as_u64(),
-                    args["reason"].as_str().unwrap_or(""),
-                )
-            }
-            "lease_release" => ops::lease_release(st, now, actor, required(args, "lease")?),
-            "escalate" => ops::escalate(
-                st,
-                now,
-                actor,
-                args["duty"].as_str(),
-                required(args, "question")?,
-            ),
-            "escalation_answer" => ops::escalation_answer(
-                st,
-                now,
-                actor,
-                required(args, "escalation")?,
-                required(args, "answer")?,
-            ),
-            "escalation_withdraw" => ops::escalation_withdraw(
-                st,
-                now,
-                actor,
-                required(args, "escalation")?,
-                args["note"].as_str(),
-            ),
-            "record_add" => {
-                let kind =
-                    serde_json::from_value(args.get("kind").cloned().unwrap_or(json!("note")))
-                        .map_err(|e| Error::new(Reason::InvalidArgument, e.to_string()))?;
-                let refs: Vec<String> =
-                    serde_json::from_value(args.get("refs").cloned().unwrap_or(json!([])))
-                        .map_err(|e| Error::new(Reason::InvalidArgument, e.to_string()))?;
-                ops::record_add(st, now, actor, kind, &refs, required(args, "text")?)
-            }
-            _ => Err(Error::new(Reason::InvalidArgument, "unknown tool")),
+            ops::record_add(st, now, actor, kind, &refs, required(args, "text")?)
         }
+        _ => Err(Error::new(Reason::InvalidArgument, "unknown tool")),
     })?;
-    crate::pager::flush_outbox(store, pager);
     Ok(json!(outcome))
+}
+
+fn read(name: &str, args: &Value, store: &Store, caller: &identity::Caller) -> Result<Value> {
+    if name == "schedule_show" {
+        return schedule::call(store, caller, name, args);
+    }
+    let now = model::now_ms();
+    let st = store.read_view()?;
+    if name == "duty_get" {
+        return serde_json::to_value(crate::compact::full_duty(
+            store,
+            &st,
+            &caller.session_id,
+            required(args, "duty")?,
+        )?)
+        .map_err(|e| Error::new(Reason::InvalidArgument, e.to_string()));
+    }
+    let member = crate::authz::bound_seat(&st, &caller.session_id)
+        .ok_or_else(|| Error::new(Reason::NotMember, "session has no member"))?;
+    if name == "me" {
+        let seen = store.session(&caller.session_id).sighting()?.last_seen;
+        let mut card = card::build(&st, &member.id, now, seen)
+            .ok_or_else(|| Error::new(Reason::NotMember, "no card"))?;
+        card::enrich(store, &st, &mut card);
+        return serde_json::to_value(card)
+            .map_err(|e| Error::new(Reason::InvalidArgument, e.to_string()));
+    }
+    let mut view = board::board(&st, now, Some(&member.team), &|sid| store.last_seen(sid));
+    board::enrich(store, &st, &mut view);
+    serde_json::to_value(view).map_err(|e| Error::new(Reason::InvalidArgument, e.to_string()))
 }

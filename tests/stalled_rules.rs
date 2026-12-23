@@ -215,9 +215,8 @@ impl World {
         let bu = self.store.read().unwrap().members[&self.id("boss")]
             .bu
             .clone();
-        schedule::call(
+        gaebu::mcp::schedule::call(
             &self.store,
-            &self.pager,
             &self.caller(),
             "schedule_add",
             &json!({"title":title,"scope":["src/**"],"owner_bu":bu}),
@@ -1726,9 +1725,8 @@ fn item_findings_still_go_to_the_manager_first() {
 impl World {
     /// A Schedule item owned by `bu`.
     fn item_of(&self, title: &str, bu: &str) -> String {
-        schedule::call(
+        gaebu::mcp::schedule::call(
             &self.store,
-            &self.pager,
             &self.caller(),
             "schedule_add",
             &json!({"title":title,"scope":["src/**"],"owner_bu":bu}),
@@ -1909,9 +1907,8 @@ impl World {
             session_id: format!("s-{by}"),
             ..self.caller()
         };
-        schedule::call(
+        gaebu::mcp::schedule::call(
             &self.store,
-            &self.pager,
             &caller,
             "schedule_update",
             &json!({"item":item,"priority":priority}),

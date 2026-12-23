@@ -14,8 +14,23 @@ pub fn view(store: &Store, st: &State, team: &str) -> Result<Value> {
     view_mode(store, st, team, false)
 }
 
+/// What the Schedule of the session's team shows; reading needs a seat, not
+/// authority.
+pub fn for_session(store: &Store, session: &str, item: Option<&str>, all: bool) -> Result<Value> {
+    if all && item.is_some() {
+        return Err(Error::new(
+            Reason::InvalidArgument,
+            "item and all are mutually exclusive",
+        ));
+    }
+    let st = store.read_current()?;
+    let member = authz::member_for_session(&st, session)
+        .ok_or_else(|| Error::new(Reason::NotMember, "session has no member"))?;
+    show(store, &st, &member.team, item, all)
+}
+
 /// One item in full, all history, or the open work.
-pub fn show(store: &Store, st: &State, team: &str, item: Option<&str>, all: bool) -> Result<Value> {
+fn show(store: &Store, st: &State, team: &str, item: Option<&str>, all: bool) -> Result<Value> {
     if let Some(id) = item {
         let reg = st
             .schedules

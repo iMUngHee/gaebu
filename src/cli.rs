@@ -1,6 +1,7 @@
 //! Command line. `run` returns the process exit code: 0 done, 1 refused
 //! (a typed reason is printed), 2 usage error.
 
+use crate::authz::{resolve_bu, resolve_member};
 use crate::error::{Error, Reason, Result};
 use crate::evidence;
 use crate::identity::{self, Caller};
@@ -8,11 +9,13 @@ use crate::model::{Actor, DutyStatus, LeaseMode, RecordKind, State, Tool, Verb, 
 use crate::ops::{self, DutySpec, Outcome, SeedSpec};
 use crate::pager::{CliPager, Pager};
 use crate::store::{self, ComposerRecord, EventKind, Store};
-use crate::{board, card};
+use crate::{board, card, command};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use serde::Serialize;
 use std::ffi::OsString;
 use std::time::Duration;
+
+mod schedule;
 
 #[derive(Parser)]
 #[command(
@@ -150,7 +153,7 @@ enum Cmd {
     Duty(DutyCmd),
     /// Canonical project schedules and operational work distribution.
     #[command(subcommand)]
-    Schedule(crate::schedule::ScheduleCmd),
+    Schedule(schedule::ScheduleCmd),
     /// List work that waits on a session observed to be resting. Reads
     /// only, and needs no session of its own.
     Stalled {
@@ -314,8 +317,6 @@ impl SpecArgs {
         }
     }
 }
-
-pub use crate::evidence::attach_source;
 
 #[derive(Subcommand)]
 enum DutyCmd {
@@ -595,7 +596,7 @@ fn mutating_caller(pager: &dyn Pager) -> Result<Caller> {
     Ok(caller)
 }
 
-/// Run a member operation: resolve caller, then act inside one transaction.
+/// Run a member operation and print what it did.
 fn member_op(
     store: &Store,
     pager: &dyn Pager,
@@ -603,20 +604,11 @@ fn member_op(
     f: impl FnOnce(&mut State, u64, &Actor) -> Result<Outcome>,
 ) -> Result<()> {
     let caller = mutating_caller(pager)?;
-    // Observe vacancies first so a gone session's seat and leases are freed.
-    // A state change must not proceed on bindings it could not refresh.
-    identity::refresh_bindings(store, pager)?;
-    let now = now_ms();
-    let out = crate::schedule::transaction(store, &caller, |st, actor| {
-        ops::expire_leases(st, now);
-        f(st, now, actor)
-    })?;
-    print_outcome(json, &out);
-    flush_outbox(store, pager);
+    print_outcome(json, &command::member(store, pager, &caller, f)?);
     Ok(())
 }
 
-/// Run a root directive: the quote must come from this session's current turn.
+/// Run a root directive and print what it did.
 fn root_op(
     store: &Store,
     pager: &dyn Pager,
@@ -626,34 +618,15 @@ fn root_op(
     f: impl FnOnce(&mut State, u64, &crate::model::Evidence) -> Result<Outcome>,
 ) -> Result<()> {
     let caller = mutating_caller(pager)?;
-    let now = now_ms();
-    let words = evidence::Directive::read(store, &caller.session_id, quote, explicit)?;
-    let out = store.transact(store::CLI_DEADLINE, |st| {
-        let ev = words.confirm(st)?;
-        let mut out = f(st, now, &ev)?;
-        if let (Some(alias), Some(tool)) = (&caller.alias, caller.tool) {
-            ops::bind_own_seat(st, now, &caller.session_id, tool, alias, &mut out)?;
-        }
-        Ok(out)
-    })?;
-    crate::compact::auto(store, "", None);
-    print_outcome(json, &out);
-    flush_outbox(store, pager);
+    let done = command::root(store, pager, &caller, quote, explicit, f)?;
+    print_outcome(json, &done);
     Ok(())
 }
-
-/// Session-log name for markers left by hooks that could not identify their
-/// session; they invalidate pending evidence everywhere.
-pub use crate::store::GLOBAL_MARKERS;
-
-pub use crate::pager::flush_outbox;
 
 /// Lease minutes to ms, capped at the 8 h maximum ops enforces anyway.
 fn ttl_ms(minutes: Option<u64>) -> Option<u64> {
     minutes.map(|m| m.min(8 * 60).saturating_mul(60_000))
 }
-
-pub use crate::authz::{resolve_bu, resolve_member};
 
 fn team_of(st: &State, actor: &Actor) -> Option<String> {
     st.members.get(&actor.member).map(|m| m.team.clone())
@@ -996,7 +969,7 @@ fn dispatch(cmd: Cmd, json: bool, pager: &dyn Pager) -> Result<()> {
                 ops::title_set(st, now, actor, &m, &title)
             })
         }
-        Cmd::Schedule(cmd) => crate::schedule::run_cli(cmd, json, pager),
+        Cmd::Schedule(cmd) => schedule::run(cmd, json, pager),
         Cmd::Stalled { after, notify } => {
             let store = open_store()?;
             let after = after.saturating_mul(60_000);
@@ -1030,8 +1003,9 @@ fn dispatch(cmd: Cmd, json: bool, pager: &dyn Pager) -> Result<()> {
         Cmd::Compact { heal } => {
             let store = open_store()?;
             let caller = mutating_caller(pager)?;
-            identity::refresh_bindings(&store, pager)?;
-            let result = crate::schedule::compact(&store, &caller, heal)?;
+            let result = command::change(&store, pager, || {
+                crate::schedule::compact(&store, &caller, heal)
+            })?;
             if json {
                 print_json(&result);
             } else {
@@ -1114,7 +1088,7 @@ fn dispatch(cmd: Cmd, json: bool, pager: &dyn Pager) -> Result<()> {
                     DutyCmd::Issue { to, spec } => {
                         let m = resolve_member(st, team.as_deref(), &to)?;
                         let mut spec = spec.spec();
-                        attach_source(&store, &actor.session_id, &mut spec)?;
+                        evidence::attach_source(&store, &actor.session_id, &mut spec)?;
                         ops::duty_issue(st, now, actor, &m, spec)
                     }
                     DutyCmd::Accept { duty, version } => {
@@ -1138,7 +1112,7 @@ fn dispatch(cmd: Cmd, json: bool, pager: &dyn Pager) -> Result<()> {
                         spec,
                     } => {
                         let mut spec = spec.spec();
-                        attach_source(&store, &actor.session_id, &mut spec)?;
+                        evidence::attach_source(&store, &actor.session_id, &mut spec)?;
                         ops::duty_amend(st, now, actor, &duty, version, spec)
                     }
                     DutyCmd::Cancel { duty, reason } => {

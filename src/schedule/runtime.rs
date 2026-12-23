@@ -1,4 +1,3 @@
-use super::commands::Input;
 use super::*;
 use crate::{
     authz,
@@ -179,7 +178,8 @@ pub fn set_manager(
     })
 }
 
-pub(super) fn move_registration(store: &Store, caller: &Caller, path: &Path) -> Result<Value> {
+/// Point the team's registration at the file its Schedule was moved to.
+pub fn move_registration(store: &Store, caller: &Caller, path: &Path) -> Result<Value> {
     let snapshot = store.read_current()?;
     let actor = identity::actor(&snapshot, caller)?;
     let team = snapshot.members[&actor.member].team.clone();
@@ -616,7 +616,7 @@ pub(super) fn authorize_master(st: &State, actor: &Actor, team: &str, item: &Ite
 pub(super) fn operate<T>(
     store: &Store,
     caller: &Caller,
-    args: &Input,
+    expected_revision: Option<u64>,
     auto_archive: bool,
     f: impl FnOnce(&State, &Actor, &str, &mut Document) -> Result<T>,
 ) -> Result<T> {
@@ -638,10 +638,7 @@ pub(super) fn operate<T>(
     if st.schedules.get(&team) != Some(&reg) || document.schedule.id != reg.schedule_id {
         return Err(conflict("schedule registration changed"));
     }
-    if args
-        .expected_revision
-        .is_some_and(|revision| revision != document.schedule.revision)
-    {
+    if expected_revision.is_some_and(|revision| revision != document.schedule.revision) {
         return Err(conflict("schedule revision changed"));
     }
     let before = document.schedule.clone();

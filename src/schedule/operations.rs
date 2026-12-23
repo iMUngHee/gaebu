@@ -1,4 +1,4 @@
-use super::commands::Input;
+use super::request::{AddItem, ArchiveHistory, CancelItem, CompleteItem, EndAttempt, UpdateItem};
 use super::runtime::{
     authorize_manager, authorize_master, dependencies_ready, operate, runtime_duty,
 };
@@ -6,14 +6,19 @@ use super::*;
 use crate::{authz, identity::Caller, store::Store};
 use serde_json::{Value, json};
 
-pub(super) fn mutate(store: &Store, caller: &Caller, name: &str, args: &Input) -> Result<Value> {
-    let auto = name != "schedule_archive";
+/// Archive terminal items and enforce the byte limit; `heal` also deletes
+/// older history to close a hole left by a missing segment.
+pub fn archive_history(store: &Store, caller: &Caller, args: &ArchiveHistory) -> Result<Value> {
     let mut healed = crate::archive::Healed::default();
-    let result = operate(store, caller, args, auto, |st, actor, team, document| {
-        if name == "schedule_archive" {
+    operate(
+        store,
+        caller,
+        args.expected_revision,
+        false,
+        |st, actor, team, document| {
             authorize_manager(st, actor, team, &[])?;
             let path = Path::new(&st.schedules[team].path);
-            return archive::sweep(
+            archive::sweep(
                 st,
                 team,
                 document,
@@ -21,24 +26,30 @@ pub(super) fn mutate(store: &Store, caller: &Caller, name: &str, args: &Input) -
                 true,
                 store.archive_limit(),
                 args.heal.then_some(&mut healed),
-            );
-        }
-        if name == "schedule_add" {
-            let title = args.text("title")?.to_owned();
-            nonempty(&title, "title")?;
-            let item_scope = args.scope.clone().unwrap_or_default();
-            let item_scope = scope::normalize_list(&item_scope)?;
+            )
+        },
+    )
+    .map_err(|error| archive::heal_error(error, &healed))
+}
+
+pub fn add_item(store: &Store, caller: &Caller, args: &AddItem) -> Result<Value> {
+    operate(
+        store,
+        caller,
+        args.expected_revision,
+        true,
+        |st, actor, team, document| {
+            nonempty(&args.title, "title")?;
+            let item_scope = scope::normalize_list(&args.scope)?;
             authorize_manager(st, actor, team, &item_scope)?;
-            let owner_bu = owner_ref(st, team, args.owner_bu.as_deref())?;
-            let pm_ref = args.pm_ref.clone();
             let mut item = Item {
                 id: format!("w-{}", document.schedule.next_item),
-                title,
-                pm_ref,
-                priority: args.priority.unwrap_or(100),
-                depends_on: args.depends_on.clone().unwrap_or_default(),
+                title: args.title.clone(),
+                pm_ref: args.pm_ref.clone(),
+                priority: args.priority.unwrap_or(DEFAULT_PRIORITY),
+                depends_on: args.depends_on.clone(),
                 scope: item_scope,
-                owner_bu,
+                owner_bu: owner_ref(st, team, args.owner_bu.as_deref())?,
                 hold: None,
                 cancellation: None,
                 dispatches: vec![],
@@ -53,149 +64,195 @@ pub(super) fn mutate(store: &Store, caller: &Caller, name: &str, args: &Input) -
                 .ok_or_else(|| invalid("item ids exhausted"))?;
             document.schedule.items.push(item.clone());
             validate(&document.schedule)?;
-            return Ok(json!({"item":item,"satisfied":satisfied}));
-        }
-        let index = item_index(&document.schedule, args.text("item")?)?;
-        let item = document.schedule.items[index].clone();
-        match name {
-            "schedule_update" => {
-                authorize_manager(st, actor, team, &item.scope)?;
-                let semantic = args.title.is_some()
-                    || args.scope.is_some()
-                    || args.depends_on.is_some()
-                    || args.owner_bu_set
-                    || args.pm_ref_set;
-                if item.completion.is_some() && semantic {
-                    return Err(conflict("completed item contract is immutable"));
-                }
-                if !item.dispatches.is_empty()
-                    && (args.title.is_some()
-                        || args.scope.is_some()
-                        || args.depends_on.is_some()
-                        || args.pm_ref_set)
-                {
-                    return Err(conflict("dispatched item contract is immutable"));
-                }
-                if args.owner_bu_set {
-                    ensure_terminated(st, team, &document.schedule, &item)?;
-                }
-                let mut dependencies = args.depends_on.clone();
-                let satisfied = if let Some(deps) = &mut dependencies {
-                    resolve_dependencies(st, team, &document.schedule, &item.id, deps)?
-                } else {
-                    vec![]
-                };
-                let changed = &mut document.schedule.items[index];
-                if let Some(title) = &args.title {
-                    changed.title = title.clone();
-                }
-                if let Some(priority) = args.priority {
-                    changed.priority = priority;
-                }
-                if let Some(scope) = args.scope.clone() {
-                    changed.scope = scope::normalize_list(&scope)?;
-                    authorize_manager(st, actor, team, &changed.scope)?;
-                }
-                if let Some(deps) = dependencies {
-                    changed.depends_on = deps;
-                }
-                if args.owner_bu_set {
-                    changed.owner_bu = owner_ref(st, team, args.owner_bu.as_deref())?;
-                }
-                if args.pm_ref_set {
-                    changed.pm_ref = args.pm_ref.clone();
-                }
-                let value = json!({"item":changed,"satisfied":satisfied});
-                validate(&document.schedule)?;
-                Ok(value)
+            Ok(json!({"item":item,"satisfied":satisfied}))
+        },
+    )
+}
+
+pub fn update_item(store: &Store, caller: &Caller, args: &UpdateItem) -> Result<Value> {
+    operate(
+        store,
+        caller,
+        args.expected_revision,
+        true,
+        |st, actor, team, document| {
+            let index = item_index(&document.schedule, &args.item)?;
+            let item = document.schedule.items[index].clone();
+            authorize_manager(st, actor, team, &item.scope)?;
+            let contract = args.title.is_some()
+                || args.scope.is_some()
+                || args.depends_on.is_some()
+                || args.pm_ref.is_some();
+            if item.completion.is_some() && (contract || args.owner_bu.is_some()) {
+                return Err(conflict("completed item contract is immutable"));
             }
-            "schedule_complete" => {
-                authorize_master(st, actor, team, &item)?;
-                if item.completion.is_some() {
-                    return Err(conflict("item already completed"));
-                }
-                ensure_ready(&document.schedule, &item)?;
-                for dispatch in latest_dispatches(&item)
-                    .into_iter()
-                    .filter(|d| d.retired.is_none())
-                {
-                    if !matching_origin(st, team, &dispatch.assignee) {
-                        return Err(conflict(
-                            "unknown runtime origin cannot establish completion",
-                        ));
-                    }
-                    if runtime_duty(st, &document.schedule, &item, dispatch)?
-                        .is_none_or(|d| d.status != DutyStatus::Done)
-                    {
-                        return Err(conflict(
-                            "all required worker attempts must be Done or explicitly retired",
-                        ));
-                    }
-                }
-                let evidence = args.text("evidence")?.to_owned();
-                nonempty(&evidence, "completion evidence")?;
-                document.schedule.items[index].completion = Some(Completion {
-                    by: origin(st, team, &actor.member),
-                    at: now_ms(),
-                    evidence,
-                });
-                Ok(json!({"item":document.schedule.items[index]}))
+            if !item.dispatches.is_empty() && contract {
+                return Err(conflict("dispatched item contract is immutable"));
             }
-            "schedule_cancel" => {
-                authorize_recovery(st, actor, team, &item)?;
-                if item.completion.is_some() {
-                    return Err(conflict("completed item cannot be cancelled"));
-                }
-                let reason = args.text("reason")?.to_owned();
-                nonempty(&reason, "cancellation reason")?;
-                document.schedule.items[index].cancellation = Some(Decision {
-                    by: origin(st, team, &actor.member),
-                    at: now_ms(),
-                    reason,
-                });
-                Ok(json!({"item":document.schedule.items[index]}))
+            if args.owner_bu.is_some() {
+                ensure_terminated(st, team, &document.schedule, &item)?;
             }
-            "schedule_retire" | "schedule_abandon" => {
-                authorize_recovery(st, actor, team, &item)?;
-                if item.completion.is_some() {
-                    return Err(conflict("completed item history cannot be retired"));
-                }
-                let token = args.text("token")?;
-                let pos = item
-                    .dispatches
-                    .iter()
-                    .position(|d| d.token == token)
-                    .ok_or_else(|| Error::new(Reason::NotFound, "dispatch token not found"))?;
-                let dispatch = &item.dispatches[pos];
-                if !matching_origin(st, team, &dispatch.assignee)
-                    || !matching_origin(st, team, &dispatch.issuer)
-                {
+            let mut dependencies = args.depends_on.clone();
+            let satisfied = if let Some(deps) = &mut dependencies {
+                resolve_dependencies(st, team, &document.schedule, &item.id, deps)?
+            } else {
+                vec![]
+            };
+            let changed = &mut document.schedule.items[index];
+            if let Some(title) = &args.title {
+                changed.title = title.clone();
+            }
+            if let Some(priority) = args.priority {
+                changed.priority = priority;
+            }
+            if let Some(scope) = &args.scope {
+                changed.scope = scope::normalize_list(scope)?;
+                authorize_manager(st, actor, team, &changed.scope)?;
+            }
+            if let Some(deps) = dependencies {
+                changed.depends_on = deps;
+            }
+            if let Some(owner) = &args.owner_bu {
+                changed.owner_bu = owner_ref(st, team, owner.as_deref())?;
+            }
+            if let Some(pm_ref) = &args.pm_ref {
+                changed.pm_ref = pm_ref.clone();
+            }
+            let value = json!({"item":changed,"satisfied":satisfied});
+            validate(&document.schedule)?;
+            Ok(value)
+        },
+    )
+}
+
+/// The task master accepts the reviewed result, which releases dependents.
+pub fn complete_item(store: &Store, caller: &Caller, args: &CompleteItem) -> Result<Value> {
+    operate(
+        store,
+        caller,
+        args.expected_revision,
+        true,
+        |st, actor, team, document| {
+            let index = item_index(&document.schedule, &args.item)?;
+            let item = &document.schedule.items[index];
+            authorize_master(st, actor, team, item)?;
+            if item.completion.is_some() {
+                return Err(conflict("item already completed"));
+            }
+            ensure_ready(&document.schedule, item)?;
+            for dispatch in latest_dispatches(item)
+                .into_iter()
+                .filter(|d| d.retired.is_none())
+            {
+                if !matching_origin(st, team, &dispatch.assignee) {
                     return Err(conflict(
-                        "foreign runtime cannot prove an attempt terminated or absent",
+                        "unknown runtime origin cannot establish completion",
                     ));
                 }
-                if dispatch.retired.is_some() {
-                    return Ok(json!({"token":token,"retired":true}));
+                if runtime_duty(st, &document.schedule, item, dispatch)?
+                    .is_none_or(|d| d.status != DutyStatus::Done)
+                {
+                    return Err(conflict(
+                        "all required worker attempts must be Done or explicitly retired",
+                    ));
                 }
-                if let Some(duty) = runtime_duty(st, &document.schedule, &item, dispatch)? {
-                    if name == "schedule_abandon" {
-                        return Err(conflict("duty exists; retire only after known termination"));
-                    }
-                    terminated(st, duty, dispatch)?;
-                }
-                let reason = args.text("reason")?.to_owned();
-                nonempty(&reason, "retirement reason")?;
-                document.schedule.items[index].dispatches[pos].retired = Some(Decision {
-                    by: origin(st, team, &actor.member),
-                    at: now_ms(),
-                    reason,
-                });
-                Ok(json!({"token":token,"retired":true}))
             }
-            _ => Err(invalid("unknown schedule mutation")),
-        }
-    });
-    result.map_err(|error| archive::heal_error(error, &healed))
+            nonempty(&args.evidence, "completion evidence")?;
+            document.schedule.items[index].completion = Some(Completion {
+                by: origin(st, team, &actor.member),
+                at: now_ms(),
+                evidence: args.evidence.clone(),
+            });
+            Ok(json!({"item":document.schedule.items[index]}))
+        },
+    )
+}
+
+/// Cancel an item. Its duties stay, so their holders can clean up.
+pub fn cancel_item(store: &Store, caller: &Caller, args: &CancelItem) -> Result<Value> {
+    operate(
+        store,
+        caller,
+        args.expected_revision,
+        true,
+        |st, actor, team, document| {
+            let index = item_index(&document.schedule, &args.item)?;
+            let item = &document.schedule.items[index];
+            authorize_recovery(st, actor, team, item)?;
+            if item.completion.is_some() {
+                return Err(conflict("completed item cannot be cancelled"));
+            }
+            nonempty(&args.reason, "cancellation reason")?;
+            document.schedule.items[index].cancellation = Some(Decision {
+                by: origin(st, team, &actor.member),
+                at: now_ms(),
+                reason: args.reason.clone(),
+            });
+            Ok(json!({"item":document.schedule.items[index]}))
+        },
+    )
+}
+
+/// Retire an attempt whose duty ended, or that never became one.
+pub fn retire_attempt(store: &Store, caller: &Caller, args: &EndAttempt) -> Result<Value> {
+    end_attempt(store, caller, args, false)
+}
+
+/// Retire an attempt only if no duty was ever issued for it.
+pub fn abandon_attempt(store: &Store, caller: &Caller, args: &EndAttempt) -> Result<Value> {
+    end_attempt(store, caller, args, true)
+}
+
+fn end_attempt(
+    store: &Store,
+    caller: &Caller,
+    args: &EndAttempt,
+    only_unissued: bool,
+) -> Result<Value> {
+    operate(
+        store,
+        caller,
+        args.expected_revision,
+        true,
+        |st, actor, team, document| {
+            let index = item_index(&document.schedule, &args.item)?;
+            let item = &document.schedule.items[index];
+            authorize_recovery(st, actor, team, item)?;
+            if item.completion.is_some() {
+                return Err(conflict("completed item history cannot be retired"));
+            }
+            let token = &args.token;
+            let pos = item
+                .dispatches
+                .iter()
+                .position(|d| &d.token == token)
+                .ok_or_else(|| Error::new(Reason::NotFound, "dispatch token not found"))?;
+            let dispatch = &item.dispatches[pos];
+            if !matching_origin(st, team, &dispatch.assignee)
+                || !matching_origin(st, team, &dispatch.issuer)
+            {
+                return Err(conflict(
+                    "foreign runtime cannot prove an attempt terminated or absent",
+                ));
+            }
+            if dispatch.retired.is_some() {
+                return Ok(json!({"token":token,"retired":true}));
+            }
+            if let Some(duty) = runtime_duty(st, &document.schedule, item, dispatch)? {
+                if only_unissued {
+                    return Err(conflict("duty exists; retire only after known termination"));
+                }
+                terminated(st, duty, dispatch)?;
+            }
+            nonempty(&args.reason, "retirement reason")?;
+            document.schedule.items[index].dispatches[pos].retired = Some(Decision {
+                by: origin(st, team, &actor.member),
+                at: now_ms(),
+                reason: args.reason.clone(),
+            });
+            Ok(json!({"token":token,"retired":true}))
+        },
+    )
 }
 
 fn authorize_recovery(st: &State, actor: &Actor, team: &str, item: &Item) -> Result<()> {
