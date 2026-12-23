@@ -2085,8 +2085,14 @@ fn escalation_reuse_reroutes_when_recipient_unavailable() {
 fn escalations_reroute_after_commit() {
     use gaebu::store::Store;
     use std::time::Duration;
+    #[derive(Debug, PartialEq)]
+    enum Then {
+        Commander,
+        Human,
+        Closed,
+    }
     type Cause = fn(&mut State, &Actor, &Actor) -> Result<ops::Outcome, gaebu::Error>;
-    let causes: [(&str, Cause, bool); 7] = [
+    let causes: [(&str, Cause, Then); 9] = [
         (
             "mark_vacant",
             |s, _, b| {
@@ -2096,12 +2102,12 @@ fn escalations_reroute_after_commit() {
                     ids: vec![],
                 })
             },
-            true,
+            Then::Commander,
         ),
         (
             "dismiss",
             |s, _, _| ops::root_dismiss(s, 40, &hev("root-session", 1_000), "child"),
-            true,
+            Then::Commander,
         ),
         (
             "bu cancel",
@@ -2109,8 +2115,8 @@ fn escalations_reroute_after_commit() {
                 let bu = s.members[&b.member].bu.clone();
                 ops::bu_cancel(s, 40, a, &bu, "reorg")
             },
-            // c sits in the cancelled bu too: its question interrupts nobody.
-            false,
+            // c sits in the cancelled bu too.
+            Then::Closed,
         ),
         (
             "asker dismissed, recipient vacant",
@@ -2122,7 +2128,7 @@ fn escalations_reroute_after_commit() {
                     ids: vec![],
                 })
             },
-            false,
+            Then::Closed,
         ),
         (
             "team cancel",
@@ -2130,7 +2136,7 @@ fn escalations_reroute_after_commit() {
                 let t = s.teams.keys().next().unwrap().clone();
                 ops::root_cancel_team(s, 40, &hev("root-session", 1_001), &t)
             },
-            false,
+            Then::Closed,
         ),
         (
             "root rebind",
@@ -2138,7 +2144,7 @@ fn escalations_reroute_after_commit() {
                 let m = b.member.clone();
                 ops::root_rebind(s, 40, &hev("root-session", 1_002), &m, "child2")
             },
-            true,
+            Then::Commander,
         ),
         (
             "member rebind",
@@ -2146,10 +2152,32 @@ fn escalations_reroute_after_commit() {
                 let m = b.member.clone();
                 ops::member_rebind(s, 40, a, &m, "child3")
             },
-            true,
+            Then::Commander,
+        ),
+        (
+            "asker dismissed, recipient seated",
+            |s, _, _| ops::root_dismiss(s, 40, &hev("root-session", 1_004), "other"),
+            Then::Closed,
+        ),
+        (
+            // Whoever is rebound to the asker's seat still wants the answer.
+            "asker and recipient vacant",
+            |s, _, b| {
+                for m in [
+                    &s.escalations.values().next().unwrap().from.clone(),
+                    &b.member,
+                ] {
+                    ops::mark_vacant(s, 40, m, "pager_gone")?;
+                }
+                Ok(ops::Outcome {
+                    summary: String::new(),
+                    ids: vec![],
+                })
+            },
+            Then::Human,
         ),
     ];
-    for (i, (name, cause, to_commander)) in causes.into_iter().enumerate() {
+    for (i, (name, cause, then)) in causes.into_iter().enumerate() {
         let (mut s, a, b, c) = chain();
         let e = ops::escalate(&mut s, 30, &c, None, "is the schema frozen?")
             .unwrap()
@@ -2172,18 +2200,51 @@ fn escalations_reroute_after_commit() {
             .transact(Duration::from_secs(5), |st| cause(st, &a, &b))
             .unwrap_or_else(|err| panic!("{name}: {err}"));
         let mut st = store.read().unwrap();
-        let to = st.escalations[&e].to.clone();
-        if to_commander {
-            assert_eq!(to.as_deref(), Some(a.member.as_str()), "{name}");
-            ops::escalation_answer(&mut st, 50, &a, &e, "yes")
-                .unwrap_or_else(|err| panic!("{name}: {err}"));
-        } else {
-            assert_eq!(
-                to, None,
-                "{name}: no live superior or asker → the user's queue"
-            );
+        let question = st.escalations[&e].clone();
+        let queue = gaebu::board::board(&st, 50, None, &|_| None).user_queue;
+        match then {
+            Then::Commander => {
+                assert_eq!(question.to.as_deref(), Some(a.member.as_str()), "{name}");
+                ops::escalation_answer(&mut st, 50, &a, &e, "yes")
+                    .unwrap_or_else(|err| panic!("{name}: {err}"));
+            }
+            Then::Human => {
+                assert_eq!(question.to, None, "{name}: no live superior");
+                assert_eq!(question.status, EscalationStatus::Open, "{name}");
+                assert_eq!(queue.len(), 1, "{name}");
+            }
+            Then::Closed => {
+                assert_eq!(question.status, EscalationStatus::Withdrawn, "{name}");
+                assert!(question.closed_at.is_some(), "{name}");
+                assert_eq!(queue, Vec::<String>::new(), "{name}");
+                let record = st.records.last().unwrap();
+                assert!(record.text.contains("the asker's seat ended"), "{name}");
+                assert!(
+                    !st.outbox
+                        .iter()
+                        .any(|n| n.body.contains("the asker's seat ended")),
+                    "{name}: closing interrupts nobody"
+                );
+                if name == "asker dismissed, recipient seated" {
+                    let err = ops::escalation_answer(&mut st, 50, &b, &e, "yes").unwrap_err();
+                    assert_eq!(err.message, "escalation is already withdrawn");
+                }
+            }
         }
     }
+}
+
+/// A state no later commit touches keeps the question open; the board must
+/// not count it for the human forever.
+#[test]
+fn board_hides_questions_nobody_waits_for() {
+    let (mut s, a, _, _) = chain();
+    ops::escalate(&mut s, 30, &a, None, "ship it?").unwrap();
+    let queue = |s: &State| gaebu::board::board(s, 50, None, &|_| None).user_queue.len();
+    assert_eq!(queue(&s), 1);
+    let team = s.teams.keys().next().unwrap().clone();
+    ops::root_cancel_team(&mut s, 40, &hev("root-session", 1_001), &team).unwrap();
+    assert_eq!(queue(&s), 0);
 }
 
 // ----- attention budget -----
@@ -2217,7 +2278,7 @@ fn expected_notices(s: &State, r: &Record, act: bool) -> usize {
 /// duty_respond (accept, decline), duty_progress (unblock, blocked, done,
 /// handoff), duty_amend, duty_cancel, duty_wait (set, clear), lease_acquire, lease_renew,
 /// lease_release, lease_force_release, escalate (rerouted, raised and
-/// superseded), escalation_withdraw, reroute_escalations,
+/// superseded), escalation_withdraw, settle_escalations,
 /// escalation_answer, rebind (via member_rebind).
 #[test]
 fn notice_classification_matrix() {
@@ -2583,10 +2644,10 @@ fn notice_classification_matrix() {
             true,
         ),
         (
-            "reroute_escalations",
+            "settle_escalations",
             stranded,
             |s, _, _, _, _| {
-                ops::reroute_escalations(s, 40);
+                ops::settle_escalations(s, 40);
             },
             true,
         ),
@@ -2679,7 +2740,7 @@ fn composite_ops_notice_totals() {
     s.outbox.clear();
     let records = s.records.len();
     ops::root_dismiss(&mut s, 40, &hev("root-session", 1_000), "child").unwrap();
-    ops::reroute_escalations(&mut s, 41);
+    ops::settle_escalations(&mut s, 41);
     let added = &s.records[records..];
     assert!(added.iter().any(|r| r.text.contains("rerouted")));
     let want: usize = added.iter().map(|r| expected_notices(&s, r, true)).sum();

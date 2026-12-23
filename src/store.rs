@@ -175,7 +175,7 @@ impl Store {
         initialize_runtime_id(&mut state);
         crate::ops::expire_leases(&mut state, crate::model::now_ms());
         let result = f(&mut state)?;
-        crate::ops::reroute_escalations(&mut state, crate::model::now_ms());
+        crate::ops::settle_escalations(&mut state, crate::model::now_ms());
         ensure_budget(deadline)?;
         state.rev = state
             .rev

@@ -162,40 +162,50 @@ fn live_recipient(st: &State, m: &crate::model::Member) -> bool {
         && !authz::bu_cancelled(st, &m.bu)
 }
 
-/// Run after every committed change: an open escalation whose recipient can
-/// no longer answer moves to the asker's nearest live superior (or the
-/// user's queue), so a vacancy, dismissal, cancel or rebind never strands it.
-pub fn reroute_escalations(st: &mut State, now: Ms) {
-    let stranded: Vec<(String, String, Option<String>)> = st
+/// Run after every committed change. An open escalation is closed once its
+/// asker's seat ended: nobody could withdraw it or use the answer. One whose
+/// recipient can no longer answer moves to the asker's nearest live superior
+/// (or the user's queue), so a vacancy, dismissal, cancel or rebind never
+/// strands it.
+pub fn settle_escalations(st: &mut State, now: Ms) {
+    let open: Vec<Escalation> = st
         .escalations
         .values()
         .filter(|e| e.status == EscalationStatus::Open)
-        .filter_map(|e| {
-            let to = e.to.as_ref()?;
-            let live = st.members.get(to).is_some_and(|m| live_recipient(st, m));
-            // An asker that can no longer act on an answer interrupts nobody.
-            let asker_live = st
-                .members
-                .get(&e.from)
-                .is_some_and(|m| live_recipient(st, m));
-            let next = if asker_live {
-                live_superior(st, &e.from)
-            } else {
-                None
-            };
-            (!live).then(|| (e.id.clone(), e.from.clone(), next))
-        })
+        .cloned()
         .collect();
-    for (id, from, to) in stranded {
-        let e = st.escalations.get_mut(&id).unwrap();
-        e.to = to.clone();
-        let question = e.question.clone();
+    for e in open {
+        if !authz::asker_seated(st, &e) {
+            let closed = st.escalations.get_mut(&e.id).unwrap();
+            closed.status = EscalationStatus::Withdrawn;
+            closed.closed_at = Some(now);
+            changed(
+                st,
+                now,
+                &e.from,
+                &e.to.into_iter().collect::<Vec<_>>(),
+                &format!("escalation {} closed: the asker's seat ended", e.id),
+                Notify::Record,
+            );
+            continue;
+        }
+        let Some(to) = &e.to else { continue };
+        if st.members.get(to).is_some_and(|m| live_recipient(st, m)) {
+            continue;
+        }
+        // An asker whose seat waits for a session interrupts nobody.
+        let next = st
+            .members
+            .get(&e.from)
+            .filter(|m| live_recipient(st, m))
+            .and_then(|_| live_superior(st, &e.from));
+        st.escalations.get_mut(&e.id).unwrap().to = next.clone();
         changed(
             st,
             now,
-            &from,
-            &to.into_iter().collect::<Vec<_>>(),
-            &format!("escalation {id} rerouted: {question}"),
+            &e.from,
+            &next.into_iter().collect::<Vec<_>>(),
+            &format!("escalation {} rerouted: {}", e.id, e.question),
             Notify::Act(NoticeKind::Update),
         );
     }
@@ -219,7 +229,10 @@ pub fn escalation_answer(
         return refuse(Reason::NoGrant, "not escalation recipient");
     }
     if e.status != EscalationStatus::Open {
-        return refuse(Reason::Conflict, "already answered");
+        return refuse(
+            Reason::Conflict,
+            format!("escalation is already {:?}", e.status).to_lowercase(),
+        );
     }
     let e = st.escalations.get_mut(escalation).unwrap();
     e.status = EscalationStatus::Answered;

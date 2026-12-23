@@ -467,7 +467,7 @@ pub struct Lease {
 pub enum EscalationStatus {
     Open,
     Answered,
-    /// Cleared by the asker.
+    /// Cleared by the asker, or closed when the asker's seat ended.
     Withdrawn,
     /// Replaced by a different question from the same asker on the same duty.
     Superseded,

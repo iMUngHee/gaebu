@@ -139,9 +139,12 @@ unique among the team's active members.
   escalation per duty (or per "no duty"): raising the same question again
   (whitespace aside) returns it unchanged, a different question supersedes it.
   Only the asker withdraws one. After every committed change, an open
-  escalation whose recipient can no longer answer (vacant, pending, dismissed,
-  in a cancelled bu) moves to the asker's nearest live superior, or to the
-  user's queue when there is none or the asker itself can no longer act.
+  escalation whose asker was dismissed or sits in a cancelled team or a
+  cancelled or closed bu becomes `withdrawn`, and the record says that the
+  asker's seat ended. One whose recipient can no longer answer (vacant,
+  pending, dismissed, in a cancelled bu) moves to the asker's nearest live
+  superior, or to the user's queue when there is none or the asker's own seat
+  is vacant or pending.
   `closed_at` records answer, withdrawal or supersession time. Legacy closed
   entries without it use `answered_at`, then `created_at`, for retention.
 - **Record**: `kind` (`decision`, `handoff`, `change`, `note`), `author`,
@@ -194,7 +197,7 @@ interrupts them with a pager notice (Act); the rest wait for the next card
 | escalation answered (to the asker) | a seat awaiting confirmation (to its superior) |
 | lease force-released (to the holder) | member vacant |
 | bu or team cancelled, member dismissed, grant revoked, member moved | lease acquired, renewed, released |
-| bu opened (to the new head) | |
+| bu opened (to the new head) | escalation closed because the asker's seat ended |
 | seat designated or rebound: appointment, assignment, member added, seat rebound (to the new seat's alias) | |
 
 A notice goes to the recipient's bound session. A pending seat has none, so
@@ -279,7 +282,7 @@ survive truncation; more holds collapse into `보류 +N`.
 Each team lists its bus (with any `hold`), and each bu lists its members with
 display name, binding (`quiet` included), open duties as duty views in stage
 order, and live leases as `<id> <key>`. MCP `board` returns the same view for the caller's
-team. Units are parent-first with `parent` and `depth`, so clients do not flatten the hierarchy. Registered teams include their derived `schedule` view. `duty show` and MCP `duty_get` read complete contracts, including ended duties, within the requesting member's team.
+team. Units are parent-first with `parent` and `depth`, so clients do not flatten the hierarchy. `user_queue` holds the open questions put to the human, without those whose asker's seat ended. Registered teams include their derived `schedule` view. `duty show` and MCP `duty_get` read complete contracts, including ended duties, within the requesting member's team.
 
 `token` is a hash of the view itself without `rev`, so it changes when a stage
 changes with time alone (a seat falling quiet) and stays when a commit changes

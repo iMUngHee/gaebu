@@ -1,6 +1,7 @@
 //! 명부: the roster of teams, seats, duties and leases, shared by the CLI and
 //! MCP.
 
+use crate::authz;
 use crate::card::{DutyView, duty_view, root_title};
 use crate::model::{EscalationStatus, Member, MemberStatus, Ms, State};
 use crate::schedule_view;
@@ -151,6 +152,7 @@ pub fn board(
         .escalations
         .values()
         .filter(|e| e.to.is_none() && e.status == EscalationStatus::Open)
+        .filter(|e| authz::asker_seated(st, e))
         .filter(|e| team.is_none_or(|id| e.team == id))
         .map(|e| format!("{}: {}", e.id, e.question))
         .collect();

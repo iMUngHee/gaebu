@@ -5,8 +5,8 @@
 
 use crate::error::{Error, Reason, Result, refuse};
 use crate::model::{
-    Actor, BindingState, BuStatus, Duty, Grant, GrantStatus, Hold, Member, MemberStatus, State,
-    TeamStatus, Verb,
+    Actor, BindingState, BuStatus, Duty, Escalation, Grant, GrantStatus, Hold, Member,
+    MemberStatus, State, TeamStatus, Verb,
 };
 use std::collections::BTreeSet;
 
@@ -170,6 +170,14 @@ pub fn check_actor<'a>(st: &'a State, actor: &Actor) -> Result<&'a Member> {
 /// seated again.
 pub fn live_seat(st: &State, member: &Member) -> bool {
     member.status == MemberStatus::Active && !bu_cancelled(st, &member.bu)
+}
+
+/// Whether the seat that asked still exists. A vacant or pending one does:
+/// whoever sits there next still wants the answer.
+pub fn asker_seated(st: &State, question: &Escalation) -> bool {
+    st.members
+        .get(&question.from)
+        .is_some_and(|m| live_seat(st, m))
 }
 
 /// The member whose binding names `session_id`, if any (any binding state).

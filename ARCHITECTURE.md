@@ -28,7 +28,7 @@ change, so they are tested without files. Judgement returns a type, such as
 `stalled` does not parse what `schedule_view` prints.
 
 `store` calls two rules of layer 2 itself, `expire_leases` before a change and
-`reroute_escalations` after it, so no command can commit without them. Only
+`settle_escalations` after it, so no command can commit without them. Only
 `gaebu repair` writes past them: it puts the previous generation back as it was.
 
 ## Who owns what

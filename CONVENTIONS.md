@@ -20,7 +20,7 @@ one.
 ## Structure
 
 - A module uses its own layer and the ones below it, so a rule cannot depend on what displays it. The layers are in [ARCHITECTURE.md](ARCHITECTURE.md#layers). [check: layers]
-- State changes only inside `Store::transact`; `repair` alone restores a whole generation. A second writer would skip the lock, the lease expiry and the escalation rerouting. [unchecked: review looks for code that writes below `Store::home`]
+- State changes only inside `Store::transact`; `repair` alone restores a whole generation. A second writer would skip the lock, the lease expiry and the settling of escalations. [unchecked: review looks for code that writes below `Store::home`]
 - An operation is written once and called from both the command line and MCP through `command`. Two copies drift: one resolved an assignee by title and the other did not. [unchecked: review compares the callers of a new operation]
 - Root directives take verified `Evidence` and stay off MCP, except `schedule_adopt` with `path`. A new tool that takes the human's words needs a decision in ARCHITECTURE.md. [check: test]
 - Add a function, type or module when it owns a decision or has a second caller, and not to forward a call. Deleting it must push work onto its callers. [unchecked: review tries the deletion]
