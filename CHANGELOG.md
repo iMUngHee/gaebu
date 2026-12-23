@@ -20,6 +20,9 @@ the state, and anything to do after upgrading.
 - `duty show` and MCP `duty_get` list the questions about a duty and their
   answers, and the card shows the newest answer that still matters. An answer
   stays readable while its duty is open (ab317cf).
+- The card lists the duties its member issued that are blocked or held, with
+  the reason or the release condition. Before, a commander saw them only on
+  the board (882d7a8).
 
 ### Fixed
 
