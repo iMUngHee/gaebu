@@ -25,7 +25,7 @@ deny = [
     { crate = "cmake", reason = "builds C code, which the development linker cannot; use a pure-Rust crate" },
     { crate = "bindgen", reason = "needs C headers and libclang; use a pure-Rust crate" },
     { crate = "windows-link", reason = "needs raw-dylib import libraries; use a crate version without it" },
-    { crate = "windows-sys@>=0.60", reason = "needs raw-dylib import libraries; stay below 0.60" },
+    { crate = "windows-sys:>=0.60", reason = "needs raw-dylib import libraries; stay below 0.60" },
     { crate = "getrandom", reason = "pulls raw-dylib import libraries on Windows; derive ids from state instead" },
 ]
 
