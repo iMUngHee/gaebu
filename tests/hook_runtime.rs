@@ -195,6 +195,23 @@ fn hook_never_fails() {
     assert!(result.stdout.is_empty());
 }
 
+/// Windows gives the main thread 1 MiB, less than clap's command definitions
+/// take in a debug build.
+#[cfg(unix)]
+#[test]
+fn hook_runs_on_a_windows_sized_main_stack() {
+    let f = Fixture::new();
+    let result = std::process::Command::new("sh")
+        .arg("-c")
+        .arg("ulimit -S -s 1024 && GAEBU_HOME=$1 exec \"$0\" hook claude")
+        .arg(env!("CARGO_BIN_EXE_gaebu"))
+        .arg(&f.path)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+}
+
 #[test]
 fn hook_open_stdin_does_not_exceed_budget() {
     let f = Fixture::new();
