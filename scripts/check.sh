@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# The one gate. The pre-push hook runs --fast; CI and a release run all of it.
+# The one gate. The pre-push hook runs --fast. CI runs everything but the mod
+# step. Run all of it before a release.
 #
 #   scripts/check.sh --fast        what a push needs
 #   scripts/check.sh               everything
@@ -14,7 +15,14 @@ skip=" "
 while [ $# -gt 0 ]; do
   case "$1" in
     --fast) fast=true ;;
-    --skip) shift; skip="$skip${1:?--skip needs a step name} " ;;
+    --skip)
+      shift
+      if ! grep -q "^ *step ${1:?--skip needs a step name} " scripts/check.sh; then
+        echo "check.sh: no step is named $1" >&2
+        exit 2
+      fi
+      skip="$skip$1 "
+      ;;
     *) echo "usage: scripts/check.sh [--fast] [--skip <step>]" >&2; exit 2 ;;
   esac
   shift

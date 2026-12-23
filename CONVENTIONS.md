@@ -19,10 +19,10 @@ one.
 
 ## Structure
 
-- A module uses its own layer and the ones below it, so a judgement never reads its own display. The layers are in [ARCHITECTURE.md](ARCHITECTURE.md#layers). [check: layers]
-- State changes only inside `Store::transact`. A second writer would skip the lock, the lease expiry and the escalation rerouting. [unchecked: review looks for code that writes below `Store::home`]
+- A module uses its own layer and the ones below it, so a rule cannot depend on what displays it. The layers are in [ARCHITECTURE.md](ARCHITECTURE.md#layers). [check: layers]
+- State changes only inside `Store::transact`; `repair` alone restores a whole generation. A second writer would skip the lock, the lease expiry and the escalation rerouting. [unchecked: review looks for code that writes below `Store::home`]
 - An operation is written once and called from both the command line and MCP through `command`. Two copies drift: one resolved an assignee by title and the other did not. [unchecked: review compares the callers of a new operation]
-- Root directives take verified `Evidence` and stay off MCP. [check: test]
+- Root directives take verified `Evidence` and stay off MCP, except `schedule_adopt` with `path`. A new tool that takes the human's words needs a decision in ARCHITECTURE.md. [check: test]
 - Add a function, type or module when it owns a decision or has a second caller, and not to forward a call. Deleting it must push work onto its callers. [unchecked: review tries the deletion]
 
 ## Meaning
@@ -37,7 +37,7 @@ one.
 
 - Product code has no `unsafe` (M-UNSAFE). [check: clippy]
 - Panic only on a bug, never on input, files or another process (M-PANIC-ON-BUG). [unchecked: incomplete — return checked lookups instead of unwrapping them, then deny `clippy::unwrap_used`]
-- Silence a lint with `#[expect]` and a reason, so the exception fails once it is not needed (M-LINT-OVERRIDE-EXPECT). [check: clippy]
+- Silence a lint with `#[expect]` and a reason, so the exception fails once it is not needed (M-LINT-OVERRIDE-EXPECT). [check: clippy, conventions]
 - Only the command line prints to stdout. The hook and MCP write to the stream they are given, because a stray line breaks their protocol. [check: clippy]
 - Dependencies are pure Rust under a permissive license, one version each, for the reasons in `deny.toml`. [check: deny]
 - No dependency has a known vulnerability or was withdrawn. [check: advisories]
@@ -52,9 +52,11 @@ one.
 ## Text
 
 - rustfmt decides the layout. [check: fmt]
-- A comment gives a reason, constraint or trade-off the code cannot show. It does not cite a plan, a decision number or the change in progress; those are not in this repository. [check: conventions]
+- A comment gives a reason, constraint or trade-off the code cannot show. It does not tell the history of the change. [unchecked: review reads the comment without the diff]
+- A comment does not cite a plan by path or by a decision, phase or milestone number; those are not in this repository. [check: conventions]
 - A change to a command, a refusal, a card, the state or the panel updates the page in `docs/` that describes it. [unchecked: review searches `docs/` for the changed name]
-- The version, the changelog and the mod's manifest agree, and each version says what changed for someone running Gaebu. [check: test]
+- The version, the newest changelog entry and the mod's manifest agree. [check: test]
+- A changelog entry says what changed for someone running Gaebu and how to upgrade. [unchecked: review compares the entry with the commits]
 
 ## Corrections
 

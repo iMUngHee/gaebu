@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   gate:
     strategy:
@@ -20,7 +23,8 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-deny
-      # The runners have no claude command, so the mod is tested before a push.
+      # The runners have no claude command, so only the full gate on a
+      # contributor's machine tests the mod.
       - run: scripts/check.sh --skip mod
         shell: bash
 

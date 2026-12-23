@@ -6,6 +6,7 @@ all-features = true
 
 [advisories]
 # Vulnerabilities, unmaintained and yanked crates all fail.
+unmaintained = "all"
 yanked = "deny"
 ignore = []
 

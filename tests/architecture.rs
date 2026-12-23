@@ -2,10 +2,12 @@
 //! uses: a module may use its own layer and the ones below, and no two
 //! top-level modules may depend on each other in a circle.
 //!
-//! Test code is not judged. Paths assembled by a macro definition are not seen.
+//! Test code is not judged. A path a macro assembles from its arguments is not
+//! seen.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use syn::buffer::{Cursor, TokenBuffer};
 use syn::visit::{self, Visit};
 
 type Graph = BTreeMap<String, BTreeMap<String, String>>;
@@ -69,28 +71,63 @@ impl Paths {
         self.found.insert(at);
     }
 
-    fn use_tree(&mut self, prefix: &[String], tree: &syn::UseTree) {
-        let mut path = prefix.to_vec();
-        match tree {
-            syn::UseTree::Path(p) => {
-                path.push(p.ident.to_string());
-                self.use_tree(&path, &p.tree);
-            }
-            syn::UseTree::Name(n) => {
-                path.push(n.ident.to_string());
-                self.record(&path);
-            }
-            syn::UseTree::Rename(n) => {
-                path.push(n.ident.to_string());
-                self.record(&path);
-            }
-            syn::UseTree::Glob(_) => self.record(&path),
-            syn::UseTree::Group(g) => {
-                for tree in &g.items {
-                    self.use_tree(prefix, tree);
+    /// Macro arguments and bodies are not always Rust syntax, so read the paths
+    /// out of the tokens. `prefix` is the path before a `{…}` group.
+    /// Attributes also name paths inside strings: `with = "crate::a::b"`.
+    fn tokens(&mut self, mut at: Cursor, prefix: &[String], strings: bool) {
+        while !at.eof() {
+            if let Some((inside, _, _, rest)) = at.any_group() {
+                self.tokens(inside, prefix, strings);
+                at = rest;
+            } else if let Some((name, mut rest)) = at.ident() {
+                let mut names = prefix.to_vec();
+                names.push(name.to_string());
+                while let Some(after) = path_separator(rest) {
+                    if let Some((name, next)) = after.ident() {
+                        names.push(name.to_string());
+                        rest = next;
+                    } else {
+                        if let Some((inside, _, _, next)) = after.any_group() {
+                            self.tokens(inside, &names, strings);
+                            rest = next;
+                        }
+                        break;
+                    }
                 }
+                // A lone `crate` or `super` here is a visibility.
+                if names.len() > 1 {
+                    self.record(&names);
+                }
+                at = rest;
+            } else {
+                if strings
+                    && let Some((text, _)) = at.literal()
+                    && let Ok(text) = syn::parse_str::<syn::LitStr>(&text.to_string())
+                    && let Ok(path) = text.parse::<syn::Path>()
+                {
+                    self.visit_path(&path);
+                }
+                at = at.token_tree().unwrap().1;
             }
         }
+    }
+}
+
+fn path_separator(at: Cursor) -> Option<Cursor> {
+    let (first, at) = at.punct()?;
+    let (second, at) = at.punct()?;
+    (first.as_char() == ':' && second.as_char() == ':').then_some(at)
+}
+
+/// The paths a `use` names, each with the name it goes by afterwards.
+fn imports(prefix: &[String], tree: &syn::UseTree) -> Vec<(Vec<String>, String)> {
+    let with = |name: &syn::Ident| [prefix, &[name.to_string()]].concat();
+    match tree {
+        syn::UseTree::Path(p) => imports(&with(&p.ident), &p.tree),
+        syn::UseTree::Name(n) => vec![(with(&n.ident), n.ident.to_string())],
+        syn::UseTree::Rename(n) => vec![(with(&n.ident), n.rename.to_string())],
+        syn::UseTree::Glob(_) => vec![(prefix.to_vec(), "*".to_owned())],
+        syn::UseTree::Group(g) => g.items.iter().flat_map(|t| imports(prefix, t)).collect(),
     }
 }
 
@@ -102,6 +139,9 @@ impl<'ast> Visit<'ast> for Paths {
             syn::Item::Use(i) => &i.attrs,
             syn::Item::Impl(i) => &i.attrs,
             syn::Item::Struct(i) => &i.attrs,
+            syn::Item::Enum(i) => &i.attrs,
+            syn::Item::Trait(i) => &i.attrs,
+            syn::Item::Type(i) => &i.attrs,
             syn::Item::Static(i) => &i.attrs,
             syn::Item::Const(i) => &i.attrs,
             syn::Item::Macro(i) => &i.attrs,
@@ -116,8 +156,20 @@ impl<'ast> Visit<'ast> for Paths {
         visit::visit_item_mod(self, module);
         self.module.pop();
     }
+    fn visit_impl_item_fn(&mut self, method: &'ast syn::ImplItemFn) {
+        if !is_test_only(&method.attrs) {
+            visit::visit_impl_item_fn(self, method);
+        }
+    }
+    fn visit_attribute(&mut self, attr: &'ast syn::Attribute) {
+        if let syn::Meta::List(list) = &attr.meta {
+            self.tokens(TokenBuffer::new2(list.tokens.clone()).begin(), &[], true);
+        }
+    }
     fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
-        self.use_tree(&[], &item.tree);
+        for (path, _) in imports(&[], &item.tree) {
+            self.record(&path);
+        }
     }
     /// `pub(crate)` names no dependency.
     fn visit_visibility(&mut self, _: &'ast syn::Visibility) {}
@@ -127,19 +179,7 @@ impl<'ast> Visit<'ast> for Paths {
         visit::visit_path(self, path);
     }
     fn visit_macro(&mut self, call: &'ast syn::Macro) {
-        // Arguments such as those of `json!` are not Rust syntax, so read
-        // the paths out of their tokens.
-        let text = call.tokens.to_string().replace(' ', "");
-        for (at, _) in text.match_indices("crate::") {
-            let names: Vec<_> = text[at..]
-                .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == ':'))
-                .next()
-                .unwrap()
-                .split("::")
-                .map(str::to_owned)
-                .collect();
-            self.record(&names);
-        }
+        self.tokens(TokenBuffer::new2(call.tokens.clone()).begin(), &[], false);
         visit::visit_macro(self, call);
     }
 }
@@ -170,17 +210,13 @@ fn graph(files: &[(Vec<String>, String)]) -> Graph {
     let (_, library) = files.iter().find(|(module, _)| module.is_empty()).unwrap();
     let mut reexports = BTreeMap::new();
     for item in syn::parse_file(library).unwrap().items {
-        if let syn::Item::Use(item) = item
-            && let syn::UseTree::Path(from) = &item.tree
-        {
-            let mut names = Paths {
-                module: vec![],
-                found: BTreeSet::new(),
-            };
-            names.use_tree(&["crate".to_owned()], &from.tree);
-            for name in names.found {
-                reexports.insert(name[0].clone(), from.ident.to_string());
-            }
+        let syn::Item::Use(item) = item else {
+            continue;
+        };
+        for (path, name) in imports(&[], &item.tree) {
+            assert_ne!(name, "*", "src/lib.rs re-exports a glob; name each item");
+            let module = path.iter().find(|s| *s != "crate" && *s != "self");
+            reexports.insert(name, module.unwrap().clone());
         }
     }
     let mut out = Graph::new();
@@ -214,6 +250,11 @@ fn violations(layers: &BTreeMap<String, u32>, graph: &Graph) -> Vec<String> {
     }
     for (from, uses) in graph {
         for (to, file) in uses {
+            if !graph.contains_key(to) {
+                out.push(format!(
+                    "src/{file} uses crate::{to}, which is no module; name the module that owns it"
+                ));
+            }
             if let (Some(a), Some(b)) = (layers.get(from), layers.get(to))
                 && a < b
             {
@@ -250,6 +291,11 @@ fn module_of(file: &Path) -> Vec<String> {
     if names == ["lib"] {
         names.clear();
     }
+    assert!(
+        names.last().is_none_or(|name| name != "mod"),
+        "{}: name the file after its module; `super` is read from the file's name",
+        file.display()
+    );
     names
 }
 
@@ -276,7 +322,10 @@ fn modules_follow_the_layers() {
 /// `low` is layer 1 and `high` layer 2; `source` is the body of `low`.
 fn judged(source: &str) -> Vec<String> {
     let files = [
-        (vec![], "pub use high::Shown;".to_owned()),
+        (
+            vec![],
+            "pub use high::{Shown, Shown as Alias}; pub use crate::high::Full;".to_owned(),
+        ),
         (vec!["low".to_owned()], source.to_owned()),
         (vec!["high".to_owned()], "use crate::low::Fact;".to_owned()),
     ];
@@ -296,7 +345,13 @@ fn every_way_to_write_an_upward_path_is_caught() {
         "fn f() { crate::high::show() }",
         "fn f(_: &crate::high::Shown) {}",
         "fn f() { println!(\"{}\", crate::high::show()) }",
+        "fn f() { println!(\"{}\", super::high::show()) }",
+        "macro_rules! m { () => { use crate::{high::Shown}; } }",
+        "#[serde(with = \"crate::high::codec\")] struct S;",
+        "struct S { #[arg(value_parser = crate::high::parse)] a: u8 }",
         "use crate::Shown;",
+        "use crate::Alias;",
+        "use crate::Full;",
     ] {
         let found = judged(source);
         assert!(
@@ -314,8 +369,24 @@ fn downward_and_test_only_paths_pass() {
         "use std::fmt; use self::inner::X; mod inner { pub struct X; }",
         "#[cfg(test)] mod tests { use crate::high::Shown; }",
         "// crate::high is only named here\nconst A: &str = \"crate::high\";",
+        "fn f() { println!(\"crate::high::show\") }",
+        "macro_rules! m { () => { pub(crate) fn f() {} } }",
+        "#[cfg(test)] enum E { A(crate::high::Shown) }",
+        "struct S; impl S { #[cfg(test)] fn f() { crate::high::show() } }",
+        "#[doc = \"crate::high\"] #[serde(rename = \"high\")] struct S;",
     ] {
         assert_eq!(judged(source), Vec::<String>::new(), "{source}");
+    }
+}
+
+#[test]
+fn an_item_of_the_crate_root_is_caught() {
+    for source in ["fn f() { crate::show() }", "use crate::{self as me};"] {
+        let found = judged(source);
+        assert!(
+            found.iter().any(|v| v.contains("which is no module")),
+            "{source}: {found:?}"
+        );
     }
 }
 

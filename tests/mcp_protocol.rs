@@ -81,24 +81,25 @@ fn root_not_exposed_over_mcp() {
         json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}),
         json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"appoint","arguments":{}}}),
     ]);
-    let names: Vec<_> = out[0]["result"]["tools"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|t| t["name"].as_str().unwrap())
-        .collect();
-    assert!(!names.iter().any(|s| {
-        [
-            "appoint",
-            "assign",
-            "rebind",
-            "cancel_team",
-            "evidence",
-            "hold",
-            "release",
-        ]
-        .contains(s)
-    }));
+    for tool in out[0]["result"]["tools"].as_array().unwrap() {
+        let name = tool["name"].as_str().unwrap();
+        for word in name.split('_') {
+            let root = [
+                "appoint", "assign", "rebind", "dismiss", "hold", "manager", "team",
+            ];
+            assert!(!root.contains(&word), "{name} looks like a root directive");
+        }
+        // `explicit` says how firmly the human's words named the target.
+        assert_eq!(
+            tool["inputSchema"]["properties"]["explicit"].is_object(),
+            name == "schedule_adopt",
+            "{name}"
+        );
+        assert!(
+            !name.ends_with("release") || name == "lease_release",
+            "{name}"
+        );
+    }
     assert_eq!(out[1]["result"]["isError"], true);
     assert!(
         out[1]["result"]["content"][0]["text"]

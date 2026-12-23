@@ -23,25 +23,26 @@ fails on an upward path, a circle or a module missing here.
 | 6 | Hosts and their formats | `cli`, `mcp`, `hook` |
 
 The cut follows what each part may touch. Rules take a `State` and return a
-change, so they are tested without files. Judgement never reads its own
-display: `stalled` and the views both read `schedule::ItemState`, and only
-`schedule_view` turns it into JSON and labels.
+change, so they are tested without files. Judgement returns a type, such as
+`Stage` or `schedule::ItemState`, and the views turn it into words, so
+`stalled` does not parse what `schedule_view` prints.
 
 `store` calls two rules of layer 2 itself, `expire_leases` before a change and
-`reroute_escalations` after it, so no caller can commit without them.
+`reroute_escalations` after it, so no command can commit without them. Only
+`gaebu repair` writes past them: it puts the previous generation back as it was.
 
 ## Who owns what
 
 | Owner | State or invariant |
 | --- | --- |
-| `store` | `state.json`, its previous generation, the locks, schema migration and the session logs. `Store::transact` is the only way to change the state. |
+| `store` | `state.json`, its previous generation, the locks, schema migration and the session logs. Every change goes through `Store::transact`; `Store::repair` only restores the previous generation. |
 | `schedule` | The project's Schedule document, its lock and its archive. `schedule::transaction` wraps `transact` for a member's change, so a duty linked to an item cannot leave the item's contract. |
-| `ops` | Every change to teams, seats, duties, leases, escalations and holds. One module per concept under `src/ops/`. |
+| `ops` | What a command does to teams, seats, duties, leases, escalations and holds, one module per concept under `src/ops/`. Elsewhere, `schedule` closes duties with their holds and leases when it hands a document over, and `compact` and `purge` remove what has ended. |
 | `authz` | Who may act, what a grant covers and which seat a session or an alias means. |
 | `stage` | Where a duty stands. `schedule::ItemStage` is the same for an item. |
 | `evidence` | Whether quoted words are the human's current ones. `Directive` checks them when read and again under the lock. |
 | `command` | The steps around a change: observe who is gone, commit, deliver notices. |
-| `outbox` | Delivery of notices left in the state, at least once. |
+| `outbox` | Delivery of notices left in the state, at least once. After 10 failed attempts a notice becomes a note in the team record. |
 | `archive` | The segment files both histories use. `compact` decides what leaves the state, `schedule::archive` what leaves a Schedule. |
 
 ## Boundaries
@@ -49,13 +50,14 @@ display: `stalled` and the views both read `schedule::ItemState`, and only
 | Boundary | Where input is parsed | How to cross it |
 | --- | --- | --- |
 | Command arguments | clap types in `src/cli.rs` and `src/cli/schedule.rs` | Build the typed request and call `command::member`, `command::root` or `command::change`. |
-| MCP arguments | The schema check in `src/mcp.rs`, then serde types | The same functions. Root directives stay off MCP, because its caller cannot show the human's current prompt. |
+| MCP arguments | The schema check in `src/mcp.rs`, then serde types for briefs, units and Schedule commands | The same functions. Root directives stay off MCP. `schedule_adopt` with `path` is the exception: it takes the human's words and checks them the same way. |
 | Hook input | `src/hook.rs`, which must never fail the host | Record the event, confirm a pending seat, print a card. No other change. |
 | Who is calling | `identity`, from the host or pager | `Caller::may_mutate` refuses an identity taken from a flag or the environment. |
 | `state.json` and the Schedule document | `store` and `schedule::read_document`, by schema version | A newer schema is refused and never overwritten. |
 | Other sessions | `pager`, by running its command line | The `Pager` trait, so tests use a fake. Nothing reads pager's files. |
 
-Two locks exist. A Schedule lock is taken before `state.lock`, never after.
+A change to both a Schedule and the state takes the Schedule's lock first and
+`state.lock` second, never the other way round.
 
 ## How to extend it
 
@@ -87,9 +89,13 @@ Two locks exist. A Schedule lock is taken before `state.lock`, never after.
 
 No layer violation is left. What still departs from the conventions:
 
-- Production code calls `unwrap` 44 times, mostly on a lookup checked just
+- Production code calls `unwrap` 37 times, mostly on a lookup checked just
   before (measured with `cargo clippy --lib --bins -- -W clippy::unwrap_used`
   on 2026-12-24).
+- MCP's duty, lease and escalation tools read their checked arguments by field
+  name instead of decoding them into a type.
+- Words that name a member by title are not compared with when the seat got
+  that title.
 - A released Schedule item keeps no trace of the release, so words older than
   it can hold the item again. It fails toward stopping work.
 
@@ -103,10 +109,10 @@ Each entry waits for the maintainer. Once decided it moves to
 | Show an answer after it was given | `Escalation::answer` is stored, but `duty show` and the card print neither the question nor the answer | Print both in `duty show`, and the last answer on the card |
 | Name a lease by its key | `lease release` takes only an id, and the board and card print only keys | Accept the key when one live lease of the caller has it, and print ids |
 | Put questions to the human in the panel's band | `BoardView::user_queue` reaches the panel but not `bandSummary` | Count it first in the band |
-| Show blocked work and holds to the commander | A commander's card lists its own duties; subordinates' blocked duties appear only on the board | Add a short list of subordinate duties that need a decision |
+| Show blocked work and holds to the commander | A commander's card lists its own duties. Subordinates' blocked duties appear on the board, and only a Schedule manager's card counts blocked items | Add a short list of subordinate duties that need a decision |
 | Name what is missing in `no_grant` | The refusal names neither the verb nor who can grant it, and `me` prints no grants | Name the verb, the scope and the nearest holder; print own grants in `me` |
 | Descriptions and examples in `--help` | 28 subcommands have no description | Describe every subcommand, then deny a missing one in a test |
-| Which commands MCP offers | Blocking, unblocking, waiting, amending, cancelling, renewing and Schedule holds are CLI only | Add the member operations; keep root directives out |
+| Which commands MCP offers | A member blocks, waits, amends, cancels, renews a lease, changes seats and units other than `bu form`, and grants or revokes only from the command line | Add blocking, waiting and renewing first; keep root directives out, and decide whether `schedule_adopt` with `path` should leave |
 | Hide cancelled teams | The board lists them until they are purged | Hide them by default, with a flag to show them |
 | Tell workers when an item is held | A Schedule item's hold sends no notice, while a duty's does | Notify the item's live assignees |
 | Run the mod's tests in CI | `claude plugin test mod` needs the `claude` command, which the runners lack | Keep it in the local full tier until it is known to run without an account |

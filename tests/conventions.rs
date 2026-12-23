@@ -102,19 +102,35 @@ fn a_rule_without_a_working_tag_is_caught() {
     }
 }
 
+/// The comment on a line, whether it fills the line or ends it.
+fn comment(line: &str) -> Option<&str> {
+    let line = line.trim_start();
+    if ["//", "#", "*", "/*"].iter().any(|c| line.starts_with(c)) {
+        return Some(line);
+    }
+    // After an odd number of quotes the slashes are inside a string.
+    line.match_indices(" // ")
+        .find(|(at, _)| line[..*at].matches('"').count().is_multiple_of(2))
+        .map(|(at, _)| &line[at..])
+}
+
+/// `#![allow]` with a reason passes clippy, and stays when it is not needed.
+fn allows_for_a_whole_module(line: &str) -> bool {
+    line.trim_start().starts_with("#![allow(")
+}
+
 /// A reference in a comment to a plan kept outside the repository.
 fn cites_a_plan(line: &str) -> bool {
-    let line = line.trim_start();
-    if !["//", "#", "*", "/*"].iter().any(|c| line.starts_with(c)) {
+    let Some(line) = comment(line).map(str::to_lowercase) else {
         return false;
-    }
+    };
     let numbered = |word: &str| {
         line.match_indices(word)
             .any(|(at, _)| line[at + word.len()..].starts_with(|c: char| c.is_ascii_digit()))
     };
     line.contains(".agents/")
         || line.contains("(plan ")
-        || ["Decision ", "Decisions ", "Phase "]
+        || ["decision ", "decisions ", "phase ", "milestone "]
             .into_iter()
             .any(numbered)
 }
@@ -134,7 +150,7 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 #[test]
-fn comments_cite_no_internal_plan() {
+fn no_line_cites_a_plan_or_allows_a_lint_for_a_module() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files = Vec::new();
     for dir in ["src", "tests", "mod/hooks", "mod/types", "scripts"] {
@@ -143,13 +159,18 @@ fn comments_cite_no_internal_plan() {
     let mut found = Vec::new();
     for file in files {
         for (number, line) in std::fs::read_to_string(&file).unwrap().lines().enumerate() {
-            if cites_a_plan(line) {
-                found.push(format!(
-                    "{}:{}: give the reason itself instead of citing a plan",
-                    file.strip_prefix(root).unwrap().display(),
-                    number + 1
-                ));
-            }
+            let hint = if cites_a_plan(line) {
+                "give the reason itself instead of citing a plan"
+            } else if allows_for_a_whole_module(line) {
+                "use #![expect(…, reason = …)], which fails once it is not needed"
+            } else {
+                continue;
+            };
+            found.push(format!(
+                "{}:{}: {hint}",
+                file.strip_prefix(root).unwrap().display(),
+                number + 1
+            ));
         }
     }
     assert!(found.is_empty(), "\n{}", found.join("\n"));
@@ -162,6 +183,8 @@ fn plan_citations_are_told_from_ordinary_comments() {
         "    // see .agents/plans/x.md",
         "/// holds (plan gaebu-v0-2)",
         "# Phase 2 of the work",
+        "let x = 1; // decision 5",
+        "// Milestone 2 needs it.",
     ] {
         assert!(cites_a_plan(bad), "{bad}");
     }
@@ -172,4 +195,14 @@ fn plan_citations_are_told_from_ordinary_comments() {
     ] {
         assert!(!cites_a_plan(good), "{good}");
     }
+}
+
+#[test]
+fn a_module_wide_allow_is_told_from_an_expect() {
+    assert!(allows_for_a_whole_module(
+        "#![allow(clippy::print_stdout, reason = \"x\")]"
+    ));
+    assert!(!allows_for_a_whole_module(
+        "#![expect(clippy::print_stdout, reason = \"x\")]"
+    ));
 }
