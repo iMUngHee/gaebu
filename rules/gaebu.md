@@ -29,7 +29,9 @@ Apply these rules when Gaebu records place your session in a team, or when the h
 - Treat a lease as collision coordination and keep permission decisions within your grant and duty.
 - Before resting on an accepted duty to wait for a lease or a member, record it with `duty wait --lease` or `--member`, and clear it with `duty wait --clear` when you resume.
 - Escalate changes outside your decision rights and continue work that does not depend on the answer.
-- Ask one concrete question per duty, and withdraw it once it is resolved.
+- Ask one concrete question per duty.
+- When the human replies to a question you put to them, record their whole prompt in that same turn with `gaebu answer <id> --evidence`.
+- Withdraw only a question that no longer needs an answer.
 - Review completed work against observable criteria and include verification evidence in the handoff.
 - Record commitment changes, decisions, handoffs and completion, then notify only the affected collaborators with the consequence for their work.
 - Send an unrequested message only when its recipient can now review, use, decide or unblock something.

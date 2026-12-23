@@ -5,8 +5,8 @@
 //! Everything else is a `gaebu board` query away.
 
 use crate::model::{
-    BuStatus, Duty, DutyStatus, EscalationStatus, Member, MemberStatus, Ms, State, Strength,
-    TeamStatus,
+    BuStatus, Duty, DutyStatus, Escalation, EscalationStatus, Member, MemberStatus, Ms, State,
+    Strength, TeamStatus,
 };
 use crate::stage::{Stage, presence, stage};
 use crate::titles::display;
@@ -32,6 +32,9 @@ pub struct Card {
     pub peers: Vec<String>,
     pub leases: Vec<String>,
     pub escalations: Vec<String>,
+    /// The newest answer that still bears on my work.
+    #[serde(default)]
+    pub answer: Option<String>,
     pub cancels: Vec<String>,
     pub norms: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -106,6 +109,95 @@ pub fn duty_view(st: &State, duty: &Duty, now: Ms, assignee_seen: Option<Ms>) ->
             .map(|b| b.name.clone())
             .unwrap_or_else(|| duty.bu.clone()),
     }
+}
+
+/// `duty show` and MCP `duty_get`: the contract and what was asked about it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DutyDetail {
+    #[serde(flatten)]
+    pub duty: Duty,
+    pub questions: Vec<Question>,
+}
+
+/// An open or answered escalation.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Question {
+    pub id: String,
+    pub question: String,
+    pub answer: Option<String>,
+    pub answered_by: Option<String>,
+    pub answered_at: Option<Ms>,
+}
+
+/// `duty` with its questions, oldest first. Answers leave with the archive
+/// once the duty ended, so an ended duty may show none.
+pub fn duty_detail(st: &State, duty: Duty) -> DutyDetail {
+    let mut about: Vec<_> = st
+        .escalations
+        .values()
+        .filter(|e| e.team == duty.team && e.duty.as_ref() == Some(&duty.id))
+        .filter(|e| {
+            matches!(
+                e.status,
+                EscalationStatus::Open | EscalationStatus::Answered
+            )
+        })
+        .collect();
+    about.sort_by_key(|e| e.created_at);
+    let questions = about.into_iter().map(|e| Question {
+        id: e.id.clone(),
+        question: e.question.clone(),
+        answer: e.answer.clone(),
+        answered_by: e.answer.is_some().then(|| answerer(st, e)),
+        answered_at: e.answered_at,
+    });
+    DutyDetail {
+        questions: questions.collect(),
+        duty,
+    }
+}
+
+/// Who answered: the human, or a seat. No alias, since another session may
+/// have taken that seat after the answer.
+fn answerer(st: &State, e: &Escalation) -> String {
+    match &e.to {
+        None => "대협".into(),
+        Some(to) => st
+            .members
+            .get(to)
+            .map_or_else(|| to.clone(), |m| format!("{} {to}", m.title)),
+    }
+}
+
+/// The newest answer `member` still works by: about a duty they hold open, or
+/// from the last day to a question of theirs about no duty.
+fn newest_answer(st: &State, member: &str, now: Ms) -> Option<String> {
+    let e = st
+        .escalations
+        .values()
+        .filter(|e| e.status == EscalationStatus::Answered)
+        .filter(|e| match &e.duty {
+            Some(duty) => st
+                .duties
+                .get(duty)
+                .is_some_and(|d| d.assignee == member && d.status.is_open()),
+            None => {
+                let at = e.answered_at.unwrap_or(0);
+                e.from == member && now.saturating_sub(at) < 24 * 3600 * 1000
+            }
+        })
+        .max_by_key(|e| e.answered_at)?;
+    let duty = e
+        .duty
+        .as_ref()
+        .map_or_else(String::new, |duty| format!("소임 {duty}, "));
+    Some(format!(
+        "{} ({duty}{}): {} → {}",
+        e.id,
+        clip(&answerer(st, e), 40),
+        clip(&e.question, 60),
+        clip(e.answer.as_deref().unwrap_or_default(), 100)
+    ))
 }
 
 /// Build the card for `member`; `None` when it is not an active member.
@@ -248,6 +340,7 @@ pub fn build(st: &State, member: &str, now: Ms, last_seen: Option<Ms>) -> Option
         peers,
         leases,
         escalations,
+        answer: newest_answer(st, &m.id, now),
         cancels,
         norms,
         schedule: None,
@@ -334,9 +427,20 @@ fn chain_commander(st: &State, m: &Member) -> String {
     cur.id.clone()
 }
 
+/// `s` on one line, at most `max` characters: a line break would escape the
+/// card's line budget. Other spaces stay, since a path may contain them.
 fn clip(s: &str, max: usize) -> String {
+    let s = if s.contains(['\n', '\r']) {
+        let lines = s.split(['\n', '\r']).map(str::trim);
+        lines
+            .filter(|l| !l.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
+    } else {
+        s.to_owned()
+    };
     if s.chars().count() <= max {
-        s.to_string()
+        s
     } else {
         let mut t: String = s.chars().take(max.saturating_sub(1)).collect();
         t.push('…');
@@ -435,6 +539,9 @@ fn render_body(c: &Card) -> String {
     }
     if c.duties.len() > 3 {
         extra.push(format!("  … 소임 {}건 더 (gaebu me)", c.duties.len() - 3));
+    }
+    if let Some(answer) = &c.answer {
+        extra.push(format!("답 {answer}"));
     }
     if !c.leases.is_empty() {
         extra.push(format!("점유: {}", clip(&c.leases.join(", "), 120)));

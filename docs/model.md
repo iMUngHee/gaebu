@@ -147,6 +147,12 @@ unique among the team's active members.
   pending, dismissed, in a cancelled bu) moves to the asker's nearest live
   superior, or to the user's queue when there is none or the asker's own seat
   is vacant or pending.
+  The human's reply is recorded by the asker with `gaebu answer <id>
+  --evidence "<words>"`: the human's whole current prompt in the asker's
+  session, said after the question. That prompt becomes the `answer`, and its
+  evidence is kept with the root directives. They confer no grant and lift no
+  hold. An `answered` escalation with no `to` is always the human's.
+  An answer stays in the state while its duty is open.
   `closed_at` records answer, withdrawal or supersession time. Legacy closed
   entries without it use `answered_at`, then `created_at`, for retention.
 - **Record**: `kind` (`decision`, `handoff`, `change`, `note`), `author`,
@@ -199,7 +205,7 @@ interrupts them with a pager notice (Act); the rest wait for the next card
 | escalation answered (to the asker) | a seat awaiting confirmation (to its superior) |
 | lease force-released (to the holder) | member vacant |
 | bu or team cancelled, member dismissed, grant revoked, member moved | lease acquired, renewed, released |
-| bu opened (to the new head) | escalation closed because the asker's seat ended |
+| bu opened (to the new head) | escalation closed because the asker's seat ended, or answered by the human |
 | seat designated or rebound: appointment, assignment, member added, seat rebound (to the new seat's alias) | |
 
 A notice goes to the recipient's bound session. A pending seat has none, so
@@ -269,6 +275,7 @@ and exits 1.
 | `peers` | string[] | same-bu members, the bu head, direct subordinates, holders of leases overlapping my duties |
 | `leases` | string[] | my live leases as `<id> <key> <mode>` |
 | `escalations` | string[] | open escalations I raised or must answer |
+| `answer` | string or null | the newest answer about a duty I hold open, or one from the last 24 hours to my own question about no duty |
 | `cancels` | string[] | cancelled team, bu or duties that affect me |
 | `norms` | string[] | one or two behaviour reminders (see `docs/protocol.md`) |
 | `schedule` | object, optional | canonical Schedule observation, qualified viewer identity, role, management counts and next judgment; errors are explicit |
@@ -284,7 +291,7 @@ survive truncation; more holds collapse into `보류 +N`.
 Each team lists its bus (with any `hold`), and each bu lists its members with
 display name, binding (`quiet` included), open duties as duty views in stage
 order, and live leases as `<id> <key>`. MCP `board` returns the same view for the caller's
-team. Units are parent-first with `parent` and `depth`, so clients do not flatten the hierarchy. `user_queue` holds the open questions put to the human as `<id> <asker's alias> (<team>): <question>`, with `[vacant]` or `[pending]` after the alias of a seat that has no session to reply in, and without those whose asker's seat ended. Registered teams include their derived `schedule` view. `duty show` and MCP `duty_get` read complete contracts, including ended duties, within the requesting member's team.
+team. Units are parent-first with `parent` and `depth`, so clients do not flatten the hierarchy. `user_queue` holds the open questions put to the human as `<id> <asker's alias> (<team>): <question>`, with `[vacant]` or `[pending]` after the alias of a seat that has no session to reply in, and without those whose asker's seat ended. Registered teams include their derived `schedule` view. `duty show` and MCP `duty_get` read complete contracts, including ended duties, within the requesting member's team. Their `questions` list the open and answered escalations about the duty: `id`, `question`, `answer`, `answered_by` (`대협`, or the seat's title and member id) and `answered_at`. An ended duty may show none, since its answers leave with the archive.
 
 `token` is a hash of the view itself without `rev`, so it changes when a stage
 changes with time alone (a seat falling quiet) and stays when a commit changes

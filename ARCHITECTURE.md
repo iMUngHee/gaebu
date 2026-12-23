@@ -73,6 +73,10 @@ A change to both a Schedule and the state takes the Schedule's lock first and
 
 - **Renew and release leases by id.** Cards and the board show the id first.
   A key can name several shared leases or a later lease on the same path.
+- **The human's answer is quoted, never typed.** The asker records it with
+  evidence from the current turn, as a root directive does, and the quote must
+  be the whole prompt: a fragment can say the opposite. A free-text answer to a
+  question for the human is refused.
 - **One crate.** The layers are held by a test, not by crates. Splitting would
   add manifests and a public API to maintain for a binary nobody links.
 - **One JSON state under one lock, no daemon.** Commands are short and rare, and
@@ -108,7 +112,6 @@ Each entry waits for the maintainer. Once decided it moves to
 
 | Decision | Evidence | Proposal |
 | --- | --- | --- |
-| Show an answer after it was given | `Escalation::answer` is stored, but `duty show` and the card print neither the question nor the answer | Print both in `duty show`, and the last answer on the card |
 | Show blocked work and holds to the commander | A commander's card lists its own duties. Subordinates' blocked duties appear on the board, and only a Schedule manager's card counts blocked items | Add a short list of subordinate duties that need a decision |
 | Help a member find a grantor | A missing verb refusal names the verb and requested scope. `me` omits grants | Name the nearest superior able to delegate it and show own grants in `me` |
 | Descriptions and examples in `--help` | 28 subcommands have no description | Describe every subcommand, then deny a missing one in a test |

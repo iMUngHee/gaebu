@@ -89,6 +89,16 @@ fn candidates(
             .push(duty.clone());
     }
     for escalation in st.escalations.values() {
+        // An answer stays within reach of whoever works on the duty.
+        let answers_open_duty = escalation.status == EscalationStatus::Answered
+            && escalation
+                .duty
+                .as_ref()
+                .and_then(|id| st.duties.get(id))
+                .is_some_and(|duty| duty.status.is_open());
+        if answers_open_duty {
+            continue;
+        }
         let closed = escalation
             .closed_at
             .or(escalation.answered_at)

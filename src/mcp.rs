@@ -308,13 +308,10 @@ fn read(name: &str, args: &Value, store: &Store, caller: &identity::Caller) -> R
     let now = model::now_ms();
     let st = store.read_view()?;
     if name == "duty_get" {
-        return serde_json::to_value(crate::compact::full_duty(
-            store,
-            &st,
-            &caller.session_id,
-            required(args, "duty")?,
-        )?)
-        .map_err(|e| Error::new(Reason::InvalidArgument, e.to_string()));
+        let duty = required(args, "duty")?;
+        let duty = crate::compact::full_duty(store, &st, &caller.session_id, duty)?;
+        return serde_json::to_value(card::duty_detail(&st, duty))
+            .map_err(|e| Error::new(Reason::InvalidArgument, e.to_string()));
     }
     let member = crate::authz::bound_seat(&st, &caller.session_id)
         .ok_or_else(|| Error::new(Reason::NotMember, "session has no member"))?;

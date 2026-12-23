@@ -264,6 +264,7 @@ fn mcp_me_duty_issue_accept_lease_and_cancel_flow() {
     assert_eq!(brief["intent"], "verify MCP");
     assert_eq!(brief["version"], 1);
     assert_eq!(brief["escalate_on"], json!([]));
+    assert_eq!(brief["questions"], json!([]));
     let caller = gaebu::identity::Caller {
         session_id: "commander-session".into(),
         tool: Some(Tool::Claude),

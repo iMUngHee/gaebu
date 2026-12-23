@@ -279,6 +279,7 @@ fn card_json_fields_match_contract() {
         "peers",
         "leases",
         "escalations",
+        "answer",
         "cancels",
         "norms",
         "hash",
@@ -389,6 +390,110 @@ fn escalation(duty: &str) -> Escalation {
         closed_at: None,
         superseded_by: None,
     }
+}
+
+fn answered(id: &str, duty: Option<&str>, at: Ms) -> Escalation {
+    Escalation {
+        id: id.into(),
+        duty: duty.map(Into::into),
+        question: "which\nbranch?".into(),
+        status: EscalationStatus::Answered,
+        answer: Some("use\n  main".into()),
+        answered_at: Some(at),
+        closed_at: Some(at),
+        ..escalation("d-1")
+    }
+}
+
+#[test]
+fn card_shows_the_newest_answer_on_one_line_after_the_duties() {
+    let mut st = fixture();
+    let line = |st: &State| {
+        let text = card::render(&card::build(st, "m-3", 1_000, None).unwrap());
+        assert!(text.lines().count() <= card::MAX_LINES, "{text}");
+        let lines: Vec<_> = text.lines().map(str::to_owned).collect();
+        let at = lines.iter().position(|l| l.starts_with("답 "));
+        if let Some(at) = at {
+            let duty = lines
+                .iter()
+                .rposition(|l| l.starts_with("소임 d-"))
+                .unwrap();
+            assert!(at > duty, "{text}");
+        }
+        at.map(|at| lines[at].clone())
+    };
+    assert_eq!(line(&st), None);
+    // An answer about someone else's duty, or to someone else's question.
+    let mut other = answered("e-0", None, 9);
+    other.from = "m-2".into();
+    st.escalations.insert("e-0".into(), other);
+    assert_eq!(line(&st), None);
+
+    st.escalations
+        .insert("e-1".into(), answered("e-1", Some("d-1"), 5));
+    // Whoever sits there since did not give the answer, so no alias.
+    let by = format!("{} m-2", st.members["m-2"].title);
+    assert_eq!(
+        line(&st),
+        Some(format!("답 e-1 (소임 d-1, {by}): which branch? → use main"))
+    );
+    // The human's words, on a question about no duty.
+    let mut human = answered("e-2", None, 6);
+    human.to = None;
+    st.escalations.insert("e-2".into(), human);
+    assert_eq!(
+        line(&st),
+        Some("답 e-2 (대협): which branch? → use main".into())
+    );
+    // Answered long ago about no duty: the archive has not taken it yet.
+    st.escalations.get_mut("e-2").unwrap().answered_at = Some(6);
+    let day = 24 * 3_600_000;
+    let late = card::build(&st, "m-3", day + 6, None)
+        .unwrap()
+        .answer
+        .unwrap();
+    assert!(late.starts_with("e-1"), "{late}");
+    // Whoever holds the duty now needs the answer the last assignee got.
+    st.escalations.remove("e-2");
+    st.escalations.get_mut("e-1").unwrap().from = "m-2".into();
+    assert!(line(&st).unwrap().starts_with("답 e-1"));
+    st.duties.get_mut("d-1").unwrap().status = DutyStatus::Done;
+    assert_eq!(line(&st), None);
+}
+
+/// A name with two spaces is another file than the name with one.
+#[test]
+fn card_keeps_the_spaces_inside_a_path() {
+    let mut st = fixture();
+    st.duties.get_mut("d-1").unwrap().scope = vec!["src/a  b.rs".into()];
+    let text = card::render(&card::build(&st, "m-3", 1_000, None).unwrap());
+    assert!(text.contains("범위 src/a  b.rs"), "{text}");
+}
+
+#[test]
+fn duty_detail_lists_open_and_answered_questions() {
+    let mut st = fixture();
+    let mut open = escalation("d-1");
+    open.id = "e-9".into();
+    open.created_at = 9;
+    let mut human = answered("e-2", Some("d-1"), 6);
+    human.to = None;
+    let mut withdrawn = answered("e-3", Some("d-1"), 7);
+    withdrawn.status = EscalationStatus::Withdrawn;
+    for e in [open, human, withdrawn, answered("e-4", None, 8)] {
+        st.escalations.insert(e.id.clone(), e);
+    }
+    let detail = serde_json::to_value(card::duty_detail(&st, st.duties["d-1"].clone())).unwrap();
+    assert_eq!(detail["id"], "d-1");
+    assert_eq!(
+        detail["questions"],
+        serde_json::json!([
+            {"id": "e-2", "question": "which\nbranch?", "answer": "use\n  main",
+             "answered_by": "대협", "answered_at": 6},
+            {"id": "e-9", "question": "may I?", "answer": null,
+             "answered_by": null, "answered_at": null},
+        ])
+    );
 }
 
 #[test]

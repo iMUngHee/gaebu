@@ -33,6 +33,12 @@ and converts CRLF to LF. Prompt text is bounded, so a quote outside the retained
 prefix cannot be checked, and a short quote of a prompt longer than the prefix
 is never the whole prompt.
 
+The human's reply to a question (`gaebu answer --evidence`) must quote the whole
+prompt, because other members read the quote as what the human said. The engine
+does not judge whether the prompt is about that question. Nor does it know when
+a question moved to the human's queue: words said after it was raised count,
+even if its superior left only later in the same turn.
+
 The most recent 50 user-prompt texts per session, each at most 4 KB, are retained
 under `~/.gaebu/sessions/`. These records can contain private instructions and
 project information; treat that directory as local session data.

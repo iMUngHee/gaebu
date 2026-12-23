@@ -108,12 +108,7 @@ pub fn escalation_withdraw(
     note: Option<&str>,
 ) -> Result<Outcome> {
     let a = authz::check_actor(st, actor)?.clone();
-    let e = st.escalations.get(escalation).cloned().ok_or_else(|| {
-        Error::new(
-            Reason::NotFound,
-            "escalation not found; closed history may be in the archive",
-        )
-    })?;
+    let e = find_escalation(st, escalation)?.clone();
     if e.from != a.id || e.team != a.team {
         return refuse(Reason::NoGrant, "only the asker may withdraw");
     }
@@ -219,34 +214,113 @@ pub fn escalation_answer(
     answer: &str,
 ) -> Result<Outcome> {
     let a = authz::check_actor(st, actor)?.clone();
-    let e = st.escalations.get(escalation).cloned().ok_or_else(|| {
-        Error::new(
-            Reason::NotFound,
-            "escalation not found; closed history may be in the archive",
-        )
-    })?;
+    let e = find_escalation(st, escalation)?.clone();
     if e.to.as_deref() != Some(&a.id) || e.team != a.team {
-        return refuse(Reason::NoGrant, "not escalation recipient");
-    }
-    if e.status != EscalationStatus::Open {
         return refuse(
-            Reason::Conflict,
-            format!("escalation is already {:?}", e.status).to_lowercase(),
+            Reason::NoGrant,
+            if e.to.is_none() && e.from == a.id && e.status == EscalationStatus::Open {
+                format!(
+                    "{escalation} waits for the human; record their reply in the turn they give \
+                     it with: gaebu answer {escalation} --evidence \"<their words>\""
+                )
+            } else {
+                "not escalation recipient".into()
+            },
         );
     }
-    let e = st.escalations.get_mut(escalation).unwrap();
-    e.status = EscalationStatus::Answered;
-    e.answer = Some(answer.into());
-    e.answered_at = Some(now);
-    e.closed_at = Some(now);
-    let from = e.from.clone();
+    require_open(&e)?;
+    record_answer(st, now, e.clone(), answer);
     changed(
         st,
         now,
         &a.id,
-        &[from],
+        &[e.from],
         &format!("escalation {escalation} answered: {answer}"),
         Notify::Act(NoticeKind::Update),
     );
     Ok(out("escalation answered", vec![escalation.into()]))
+}
+
+/// Root directive: the human's reply to a question in their queue, recorded in
+/// their own words by the member who asked. `words` is the whole prompt `ev`
+/// quotes. It answers and nothing more: no grant or hold changes. An answered
+/// question with no recipient is therefore always the human's.
+pub fn root_answer(
+    st: &mut State,
+    now: Ms,
+    ev: &Evidence,
+    escalation: &str,
+    words: &str,
+) -> Result<Outcome> {
+    require_root_evidence(st, ev)?;
+    let key = root_key(ev, "answer", escalation);
+    if st.root_actions.contains_key(&key) {
+        return Ok(out("already answered", vec![escalation.into()]));
+    }
+    let e = find_escalation(st, escalation)?.clone();
+    if authz::bound_seat(st, &ev.session_id).is_none_or(|m| m.id != e.from) {
+        return refuse(
+            Reason::NoGrant,
+            "only the member who asked records the human's reply",
+        );
+    }
+    let asker = Actor {
+        member: e.from.clone(),
+        session_id: ev.session_id.clone(),
+    };
+    authz::check_actor(st, &asker)?;
+    require_open(&e)?;
+    if let Some(to) = &e.to {
+        return refuse(
+            Reason::NoGrant,
+            format!(
+                "{escalation} waits for {to}, not for the human; withdraw it if the human \
+                 settled it"
+            ),
+        );
+    }
+    if ev.at <= e.created_at {
+        return refuse(
+            Reason::NoUserEvidence,
+            format!("these words came before {escalation} was raised; ask the human again"),
+        );
+    }
+    record_answer(st, now, e.clone(), words);
+    root_done(st, now, ev, key, &e.team);
+    changed(
+        st,
+        now,
+        &e.from,
+        &[],
+        &format!("escalation {escalation} answered by the human: {}", words),
+        Notify::Record,
+    );
+    Ok(out("the human's reply recorded", vec![escalation.into()]))
+}
+
+fn find_escalation<'a>(st: &'a State, escalation: &str) -> Result<&'a Escalation> {
+    st.escalations.get(escalation).ok_or_else(|| {
+        Error::new(
+            Reason::NotFound,
+            "escalation not found; closed history may be in the archive",
+        )
+    })
+}
+
+fn require_open(e: &Escalation) -> Result<()> {
+    if e.status == EscalationStatus::Open {
+        return Ok(());
+    }
+    refuse(
+        Reason::Conflict,
+        format!("escalation is already {:?}", e.status).to_lowercase(),
+    )
+}
+
+fn record_answer(st: &mut State, now: Ms, mut e: Escalation, answer: &str) {
+    e.status = EscalationStatus::Answered;
+    e.answer = Some(answer.into());
+    e.answered_at = Some(now);
+    e.closed_at = Some(now);
+    st.escalations.insert(e.id.clone(), e);
 }

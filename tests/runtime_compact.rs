@@ -624,6 +624,43 @@ fn retention_holds_open_escalations_and_terminal_statuses() {
     );
 }
 
+#[test]
+fn answers_stay_hot_while_their_duty_is_open() {
+    let f = Fixture::new();
+    let (open, ended, on_open, on_ended, loose) = f
+        .store
+        .transact(CLI_DEADLINE, |st| {
+            let ended = terminal(st, &f.root, &f.worker);
+            let mut duty = st.duties[&ended].clone();
+            duty.id = st.mint("d");
+            duty.status = DutyStatus::Accepted;
+            let open = duty.id.clone();
+            st.duties.insert(open.clone(), duty);
+            let mut ids = Vec::new();
+            for about in [Some(open.as_str()), Some(ended.as_str()), None] {
+                let e = ops::escalate(st, 30, &f.worker, about, "which?")?.ids[0].clone();
+                ops::escalation_answer(st, 31, &f.root, &e, "this one")?;
+                ids.push(e);
+            }
+            Ok((open, ended, ids[0].clone(), ids[1].clone(), ids[2].clone()))
+        })
+        .unwrap();
+    compact::run(&f.store, &f.team, None).unwrap();
+    let hot = f.store.read_current().unwrap();
+    assert!(hot.escalations.contains_key(&on_open));
+    assert!(!hot.escalations.contains_key(&on_ended), "{ended}");
+    assert!(!hot.escalations.contains_key(&loose));
+    f.store
+        .transact(CLI_DEADLINE, |st| {
+            st.duties.get_mut(&open).unwrap().status = DutyStatus::Done;
+            Ok(())
+        })
+        .unwrap();
+    compact::run(&f.store, &f.team, None).unwrap();
+    let hot = f.store.read_current().unwrap();
+    assert!(!hot.escalations.contains_key(&on_open));
+}
+
 fn evidence() -> Evidence {
     Evidence {
         session_id: "root-evidence".into(),

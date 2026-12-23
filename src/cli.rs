@@ -182,8 +182,16 @@ enum Cmd {
         #[arg(long)]
         duty: Option<String>,
     },
-    /// Answer an escalation addressed to me.
-    Answer { escalation: String, answer: String },
+    /// Answer an escalation addressed to me, or record the human's reply to a
+    /// question I put to them.
+    Answer {
+        escalation: String,
+        #[arg(required_unless_present = "evidence", conflicts_with = "evidence")]
+        answer: Option<String>,
+        /// The human's reply: their whole current prompt.
+        #[arg(long)]
+        evidence: Option<String>,
+    },
     /// Manage my own escalations.
     #[command(subcommand)]
     Escalation(EscalationCmd),
@@ -1059,9 +1067,11 @@ fn dispatch(cmd: Cmd, json: bool, pager: &dyn Pager) -> Result<()> {
             };
             let state = store.read_view()?;
             let duty = crate::compact::full_duty(&store, &state, &session, &duty)?;
+            let detail = card::duty_detail(&state, duty);
             if json {
-                print_json(&duty);
+                print_json(&detail);
             } else {
+                let duty = &detail.duty;
                 println!(
                     "{} [{}] {}\n의도: {}\n범위: {}\n결정권: {}\n완료 기준: {}\n계획: {}\n작업 위치: {}\n버전: {}\n메모: {}",
                     duty.id,
@@ -1076,6 +1086,12 @@ fn dispatch(cmd: Cmd, json: bool, pager: &dyn Pager) -> Result<()> {
                     duty.version,
                     duty.note.as_deref().unwrap_or("—")
                 );
+                for q in &detail.questions {
+                    println!("질문 {}: {}", q.id, q.question);
+                    if let (Some(by), Some(answer)) = (&q.answered_by, &q.answer) {
+                        println!("  답 ({by}): {answer}");
+                    }
+                }
             }
             Ok(())
         }
@@ -1174,11 +1190,22 @@ fn dispatch(cmd: Cmd, json: bool, pager: &dyn Pager) -> Result<()> {
                 ops::escalate(st, now, actor, duty.as_deref(), &question)
             })
         }
-        Cmd::Answer { escalation, answer } => {
+        Cmd::Answer {
+            escalation,
+            answer,
+            evidence,
+        } => {
             let store = open_store()?;
-            member_op(&store, pager, json, |st, now, actor| {
-                ops::escalation_answer(st, now, actor, &escalation, &answer)
-            })
+            match evidence {
+                Some(quote) => root_op(&store, pager, json, &quote, false, |st, now, ev| {
+                    let words = evidence::quoted_prompt(&store, ev)?;
+                    ops::root_answer(st, now, ev, &escalation, &words)
+                }),
+                None => member_op(&store, pager, json, |st, now, actor| {
+                    let answer = answer.as_deref().unwrap_or_default();
+                    ops::escalation_answer(st, now, actor, &escalation, answer)
+                }),
+            }
         }
         Cmd::Escalation(EscalationCmd::Withdraw { escalation, note }) => {
             let store = open_store()?;

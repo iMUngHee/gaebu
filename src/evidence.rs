@@ -72,12 +72,38 @@ const MIN_FRAGMENT_SCALARS: usize = 6;
 /// all of it: the log keeps a 4 KB prefix, and the whole of a prefix is not the
 /// whole of the prompt its digest covers.
 fn long_enough(quote: &str, text: &str, e: &SessionEvent) -> bool {
-    quote.chars().count() >= MIN_FRAGMENT_SCALARS
-        || (quote == text
-            && e.text
-                .as_deref()
-                .zip(e.sha256.as_deref())
-                .is_some_and(|(t, h)| sha256_hex(&normalize(t)) == h))
+    quote.chars().count() >= MIN_FRAGMENT_SCALARS || whole_prompt(quote, text, e)
+}
+
+fn whole_prompt(quote: &str, text: &str, e: &SessionEvent) -> bool {
+    quote == text
+        && e.text
+            .as_deref()
+            .zip(e.sha256.as_deref())
+            .is_some_and(|(t, h)| sha256_hex(&normalize(t)) == h)
+}
+
+/// The prompt `ev` quotes, as the human wrote it. Words cut from a longer prompt
+/// are refused: a fragment can back a directive the agent names itself, but it
+/// cannot stand as what the human said.
+pub fn quoted_prompt(store: &Store, ev: &Evidence) -> Result<String> {
+    let events = store.session(&ev.session_id).events()?;
+    let prompt = events.iter().find(|e| e.seq == ev.prompt_seq);
+    if let Some(e) = prompt
+        && let Some(text) = &e.text
+        && whole_prompt(
+            &ev.quote,
+            &text.split_whitespace().collect::<Vec<_>>().join(" "),
+            e,
+        )
+    {
+        return Ok(normalize(text));
+    }
+    refuse(
+        Reason::NoUserEvidence,
+        "an answer must quote the human's whole prompt; if it is too long to keep, ask for a \
+         short reply",
+    )
 }
 
 /// Find the caller's current-turn user prompt and check that `quote`

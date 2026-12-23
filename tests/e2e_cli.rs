@@ -969,6 +969,49 @@ fn hold_requires_user_evidence() {
 }
 
 #[test]
+fn answer_records_the_humans_words_from_the_current_turn() {
+    let (_guard, _home, store) = setup();
+    let pager = FakePager::new(&[("s-gapu", "gapu"), ("s-nawi", "nawi")]);
+    team_with_duty(&store, &pager);
+    pager.as_session("s-gapu");
+    assert_eq!(gaebu(&pager, &["escalate", "오늘 배포할까요?"]), 0);
+    let e = store
+        .read()
+        .unwrap()
+        .escalations
+        .keys()
+        .next()
+        .unwrap()
+        .clone();
+    let quote = "내일 오전에 배포해";
+    let answer = |words: &str| gaebu(&pager, &["answer", &e, "--evidence", words]);
+    assert_eq!(answer(quote), 1, "nobody said it");
+    peer_arrives(&store, "s-gapu", quote);
+    assert_eq!(answer(quote), 1, "a peer said it");
+    assert_eq!(gaebu(&pager, &["answer", &e]), 2);
+    assert_eq!(
+        gaebu(&pager, &["answer", &e, "yes", "--evidence", quote]),
+        2
+    );
+    // A cut quote can say the opposite.
+    user_says(
+        &store,
+        "s-gapu",
+        "내일 오전에 배포해도 되는지 나중에\n다시 얘기하자",
+    );
+    assert_eq!(answer("내일 오전에 배포해"), 1);
+    let long = format!("{quote} {}", "가".repeat(4_096));
+    user_says(&store, "s-gapu", &long);
+    assert_eq!(answer(&long), 1, "the log kept only a prefix");
+    // Spacing does not decide the match, and the answer keeps the original.
+    let said = "내일 오전에\n  배포해 src/a  b.rs만";
+    user_says(&store, "s-gapu", said);
+    assert_eq!(answer("내일 오전에 배포해 src/a b.rs만"), 0);
+    let st = store.read().unwrap();
+    assert_eq!(st.escalations[&e].answer.as_deref(), Some(said));
+}
+
+#[test]
 fn explicit_words_later_confirm_an_inferred_appointment() {
     let (_g, _dir, store) = setup();
     let pager = FakePager::new(&[("s-gapu", "gapu")]);

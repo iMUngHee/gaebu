@@ -25,7 +25,9 @@ pub use duty::{
     DutySpec, WaitFor, WaitSpec, duty_amend, duty_cancel, duty_issue, duty_progress, duty_respond,
     duty_wait,
 };
-pub use escalation::{escalate, escalation_answer, escalation_withdraw, settle_escalations};
+pub use escalation::{
+    escalate, escalation_answer, escalation_withdraw, root_answer, settle_escalations,
+};
 pub(crate) use hold::may_release;
 pub use hold::{root_hold, root_release};
 pub(crate) use lease::conflicting_leases;

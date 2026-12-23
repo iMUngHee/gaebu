@@ -271,8 +271,8 @@ mod browses; agents make changes through CLI/MCP checks. Failed reads, stale
 snapshots, unknown runtime joins, missing registration and empty work are
 different states. The existing prompt band summarizes the viewer's current
 responsibility without turning unobserved work into healthy zero counts. When
-questions wait for the human, in any team, their count comes first. While the
-board could not be read, no count is shown.
+questions wait for the human, in any team, their count comes first. After a refresh
+that failed in any part, no count is shown.
 
 ## Storage and limits
 
@@ -369,7 +369,8 @@ changes the registration only; it does not copy or rename files. Writers that
 waited with an older registration are refused before publishing changes.
 
 Runtime compaction retains terminal duties and closed escalations for 24 hours,
-and records for one hour. Holds and open escalation references keep duties hot.
+answered escalations at least as long as their duty is open, and records for
+one hour. Holds and open escalation references keep duties hot.
 Linked duties of an active team retire only after that team's item is archived;
 foreign active-team linked duties are deferred. Cancelled-team terminal duties
 can retire without their Schedule because the team cannot issue further work.

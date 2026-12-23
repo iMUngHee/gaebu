@@ -149,8 +149,11 @@ When no live superior can receive the escalation, preserve it for the human.
 
 Ask one concrete question per duty. Raising the same question again reuses the
 open escalation (and reroutes it if its recipient left); a different question
-replaces it. Withdraw a question once it is resolved: later progress does not
-clear it. A blocked status is not a question; escalate when you need a decision.
+replaces it. When the human replies to a question in their queue, record it in
+that same turn with `gaebu answer <id> --evidence "<words>"`, quoting their
+whole prompt. Once the turn has ended, ask again instead of writing the answer
+for them. Withdraw a question that is resolved some other way: later progress
+does not clear it. A blocked status is not a question; escalate when you need a decision.
 DeepSeek's worker instructions use the same reuse, replace and clear rules for
 a ticket owner's structured question [13].
 

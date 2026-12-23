@@ -2250,6 +2250,80 @@ fn board_hides_questions_nobody_waits_for() {
     assert_eq!(queue(&s), Vec::<String>::new());
 }
 
+/// The human's answer is their own words, said to the asker after the question.
+#[test]
+fn root_answer_takes_the_words_said_to_the_asker() {
+    let (mut s, a, b, _) = chain();
+    let ask =
+        |s: &mut State, at| ops::escalate(s, at, &a, None, "ship it?").unwrap().ids[0].clone();
+    let e = ask(&mut s, 30);
+    let said = |session: &str, seq, at| Evidence {
+        at,
+        quote: "ship it tomorrow".into(),
+        ..hev(session, seq)
+    };
+    let refused = |s: &mut State, ev: &Evidence, e: &str| {
+        let before = s.clone();
+        let err = ops::root_answer(s, 90, ev, e, &ev.quote).unwrap_err();
+        assert_eq!(*s, before);
+        err
+    };
+    let err = refused(&mut s, &said("root-session", 1, 30), &e);
+    assert_eq!(
+        err.reason,
+        Reason::NoUserEvidence,
+        "said before the question"
+    );
+    let err = refused(&mut s, &said(&b.session_id, 1, 50), &e);
+    assert_eq!(err.reason, Reason::NoGrant, "said to another member");
+    let err = refused(&mut s, &said("root-session", 1, 50), "e-999");
+    assert_eq!(err.reason, Reason::NotFound);
+
+    let words = said("root-session", 2, 50);
+    ops::root_answer(&mut s, 60, &words, &e, &words.quote).unwrap();
+    let answered = s.escalations[&e].clone();
+    assert_eq!(answered.status, EscalationStatus::Answered);
+    assert_eq!(answered.answer.as_deref(), Some("ship it tomorrow"));
+    assert_eq!(answered.closed_at, Some(60));
+    let kept = s.root_actions.values().filter_map(|x| x.evidence.as_ref());
+    assert!(
+        kept.into_iter().any(|ev| *ev == words),
+        "provenance is kept"
+    );
+    // A retry changes nothing; other words need an open question.
+    let before = s.clone();
+    ops::root_answer(&mut s, 70, &words, &e, &words.quote).unwrap();
+    assert_eq!(s, before);
+    let err = refused(&mut s, &said("root-session", 3, 80), &e);
+    assert_eq!(err.reason, Reason::Conflict);
+
+    // A state an older binary left: cancelled, and the question still open.
+    let mut cancelled = s.clone();
+    let stale = ask(&mut cancelled, 90);
+    let team = cancelled.members[&a.member].team.clone();
+    ops::root_cancel_team(&mut cancelled, 91, &hev("root-session", 1_001), &team).unwrap();
+    let err = refused(&mut cancelled, &said("root-session", 10, 95), &stale);
+    assert_eq!(err.reason, Reason::Cancelled);
+
+    // A question to a seated superior is that superior's to answer.
+    let to_superior = ops::escalate(&mut s, 30, &b, None, "which branch?")
+        .unwrap()
+        .ids[0]
+        .clone();
+    let err = refused(&mut s, &said(&b.session_id, 4, 50), &to_superior);
+    assert_eq!(err.reason, Reason::NoGrant);
+    ops::escalation_answer(&mut s, 55, &a, &to_superior, "main").unwrap();
+    let err = refused(&mut s, &said(&b.session_id, 4, 60), &to_superior);
+    assert_eq!(err.message, "escalation is already answered");
+    // The asker who types an answer is told how to record the human's.
+    let open = ask(&mut s, 100);
+    let err = ops::escalation_answer(&mut s, 101, &a, &open, "yes").unwrap_err();
+    assert_eq!(err.reason, Reason::NoGrant);
+    assert!(err.message.contains("--evidence"), "{err}");
+    let err = ops::escalation_answer(&mut s, 101, &a, &e, "yes").unwrap_err();
+    assert_eq!(err.message, "not escalation recipient");
+}
+
 // ----- attention budget -----
 
 /// Notices a change should queue under the rule: Act → each distinct bound

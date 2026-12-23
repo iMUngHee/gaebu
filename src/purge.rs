@@ -279,6 +279,7 @@ mod tests {
                 ops::root_rebind(&mut st, 51, &ev, "missing", "new"),
                 ops::root_hold(&mut st, 51, &ev, "missing", "human releases"),
                 ops::root_release(&mut st, 51, &ev, "missing"),
+                ops::root_answer(&mut st, 51, &ev, "missing", "instruction"),
             ] {
                 let error = result.unwrap_err();
                 assert_eq!(error.reason, Reason::NoUserEvidence);
