@@ -3700,6 +3700,67 @@ fn late_words_do_not_reuse_an_alias_a_cancelled_team_gave_up() {
 }
 
 #[test]
+fn an_alias_a_cancelled_bu_gave_up_names_no_older_seat() {
+    let seated = || {
+        let mut s = State::default();
+        let boss = ops::root_appoint(&mut s, 10, &ev(10), "boss", None, "p", None)
+            .unwrap()
+            .ids[0]
+            .clone();
+        ops::confirm_binding(&mut s, 10, "boss-session", Tool::Codex, "boss").unwrap();
+        let names = ["hand".to_string(), "foot".to_string()];
+        let seats = ops::root_assign(&mut s, 11, &ev(11), &names, "boss")
+            .unwrap()
+            .ids;
+        let root = s.members[&boss].bu.clone();
+        let bu = legacy_bu_below(&mut s, &root, &seats[0]);
+        let boss = Actor {
+            member: boss,
+            session_id: "boss-session".into(),
+        };
+        (s, boss, root, bu, seats)
+    };
+    let late = hev("another-session", 20);
+
+    // An older seat took the alias over: the words did not mean it.
+    let (mut s, boss, _, bu, seats) = seated();
+    ops::bu_cancel(&mut s, 30, &boss, &bu, "stop").unwrap();
+    ops::member_rebind(&mut s, 31, &boss, &seats[1], "hand").unwrap();
+    let error = ops::root_rebind(&mut s, 32, &late, "hand", "next").unwrap_err();
+    assert_eq!(error.reason, Reason::NoUserEvidence);
+
+    // So it did when earlier words freed the alias but ran after these.
+    let (mut s, boss, _, _, seats) = seated();
+    ops::root_rebind(&mut s, 30, &ev(15), "hand", "away").unwrap();
+    ops::member_rebind(&mut s, 31, &boss, &seats[1], "hand").unwrap();
+    let error = ops::root_rebind(&mut s, 32, &late, "hand", "next").unwrap_err();
+    assert_eq!(error.reason, Reason::NoUserEvidence);
+
+    // One prompt may hand an alias over and then name its new holder.
+    let (mut s, _, _, _, _) = seated();
+    ops::root_rebind(&mut s, 30, &ev(20), "hand", "away").unwrap();
+    ops::root_rebind(&mut s, 31, &ev(20), "foot", "hand").unwrap();
+    let chief = ["extra".to_string()];
+    ops::root_rebind(&mut s, 32, &ev(20), "boss", "foot").unwrap();
+    ops::root_assign(&mut s, 33, &ev(20), &chief, "foot").unwrap();
+
+    // One turn may cancel a unit and seat its people again.
+    let (mut s, _, _, _, _) = seated();
+    let words = ev(20);
+    let boss = authz::alias_holder(&s, "boss").unwrap().id.clone();
+    let boss = Actor {
+        member: boss,
+        session_id: "boss-session".into(),
+    };
+    let bu = s.members[&authz::alias_holder(&s, "hand").unwrap().id]
+        .bu
+        .clone();
+    ops::bu_cancel(&mut s, 21, &boss, &bu, "stop").unwrap();
+    let hand = ["hand".to_string()];
+    ops::root_assign(&mut s, 22, &words, &hand, "boss").unwrap();
+}
+
+#[test]
 fn one_prompt_may_appoint_confirm_replace_and_assign() {
     let mut s = State::default();
     let explicit = ev(10);

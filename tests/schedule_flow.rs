@@ -1216,6 +1216,27 @@ fn manager_words_mean_whoever_held_the_alias_then() {
     });
     assert_eq!(replaced.unwrap_err().reason, Reason::NoUserEvidence);
 
+    // The commander cancelled the member's unit and seated the member again.
+    after("manager", |st, boss| {
+        let root = st.members[&boss.member].bu.clone();
+        let old = authz::seat_for_alias(st, "manager").unwrap().clone();
+        let bu = if old.bu == root {
+            let mut bu = st.bus[&root].clone();
+            bu.id = "b-manager".into();
+            bu.parent = Some(root.clone());
+            bu.head = old.id.clone();
+            let id = bu.id.clone();
+            st.bus.insert(id.clone(), bu);
+            st.members.get_mut(&old.id).unwrap().bu = id.clone();
+            id
+        } else {
+            old.bu
+        };
+        ops::bu_cancel(st, now_ms(), boss, &bu, "restaff")?;
+        ops::member_add(st, now_ms(), boss, &root, "manager", None).map(drop)
+    })
+    .unwrap();
+
     // The same member came back in a new session, or under an unused alias.
     for alias in ["manager", "fresh"] {
         after(alias, |st, boss| {

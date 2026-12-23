@@ -257,7 +257,7 @@ pub fn bu_cancel(
     } else {
         reason
     };
-    let affected = cancel_bu(st, now, bu);
+    let affected = cancel_bu(st, now, bu, None);
     changed(
         st,
         now,
@@ -519,8 +519,17 @@ fn bu_descendants(st: &State, bu: &str) -> std::collections::BTreeSet<String> {
     bus
 }
 
-pub(super) fn cancel_bu(st: &mut State, now: Ms, bu: &str) -> Vec<String> {
+pub(super) fn cancel_bu(st: &mut State, now: Ms, bu: &str, ev: Option<&Evidence>) -> Vec<String> {
     let bus = bu_descendants(st, bu);
+    let left: Vec<_> = st
+        .members
+        .values()
+        .filter(|m| bus.contains(&m.bu) && authz::live_seat(st, m))
+        .map(|m| (m.binding.alias.clone(), m.team.clone()))
+        .collect();
+    for (alias, team) in left {
+        freed(st, now, ev, &alias, &team);
+    }
     for b in st.bus.values_mut().filter(|b| bus.contains(&b.id)) {
         b.status = BuStatus::Cancelled;
     }

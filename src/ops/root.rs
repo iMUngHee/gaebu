@@ -80,7 +80,7 @@ pub fn root_appoint(
             if team.is_some_and(|n| n != st.teams[&tid].name) {
                 return refuse(Reason::Conflict, "alias already commands another team");
             }
-            refuse_moved(st, ev, alias, Names::Holder)?;
+            refuse_moved(st, ev, alias, Names::Holder(&st.members[&mid]))?;
             let Some(gid) = st
                 .grants
                 .values()
@@ -214,7 +214,7 @@ pub fn root_assign(
     {
         return refuse(Reason::NoGrant, "target is not an active commander");
     }
-    refuse_moved(st, ev, to_alias, Names::Holder)?;
+    refuse_moved(st, ev, to_alias, Names::Holder(&commander))?;
     let mut ids = Vec::new();
     for alias in aliases {
         let key = root_key(ev, "assign", alias);
@@ -339,19 +339,10 @@ pub fn root_cancel_team(st: &mut State, now: Ms, ev: &Evidence, team: &str) -> R
         .max()
         .unwrap_or(t.created_at);
     newer(ev, latest)?;
-    let aliases: Vec<_> = st
-        .members
-        .values()
-        .filter(|m| m.team == t.id && authz::live_seat(st, m))
-        .map(|m| m.binding.alias.clone())
-        .collect();
-    for alias in aliases {
-        freed(st, now, Some(ev), &alias, &t.id);
-    }
+    let affected = cancel_bu(st, now, &t.root_bu, Some(ev));
     let team = st.teams.get_mut(&t.id).unwrap();
     team.status = TeamStatus::Cancelled;
     team.cancelled_at = Some(now);
-    let affected = cancel_bu(st, now, &t.root_bu);
     let author = authz::member_for_session(st, &ev.session_id)
         .filter(|actor| actor.team == t.id)
         .map(|m| m.id.clone())
@@ -396,7 +387,7 @@ pub fn root_rebind(
     refuse_overruled(st, ev, "rebind", &m.id)?;
     newer(ev, m.created_at)?;
     if m.binding.alias == member {
-        refuse_moved(st, ev, member, Names::Holder)?;
+        refuse_moved(st, ev, member, Names::Holder(&m))?;
     }
     refuse_moved(st, ev, new_alias, Names::Free)?;
     let author = authz::member_for_session(st, &ev.session_id)
@@ -440,25 +431,32 @@ pub(super) fn refuse_overruled(
 }
 
 /// What the words want of the alias they name.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Names {
+#[derive(Clone, Copy)]
+pub(crate) enum Names<'a> {
     /// The seat that holds it.
-    Holder,
+    Holder(&'a Member),
     /// A free alias to seat.
     Free,
 }
 
 /// Refuse words said before the alias they name left its seat: whoever holds it
-/// now is not whom they meant. A commander may free an alias on the way to
-/// seating it as the same words asked, so that alone refuses only a holder.
-pub(crate) fn refuse_moved(st: &State, ev: &Evidence, alias: &str, names: Names) -> Result<()> {
+/// now is not whom they meant. Newer words of the human that freed it always
+/// count. Anything else that freed it, a commander or words said earlier and run
+/// later, may be a step of what these words asked; it counts only when the alias
+/// then went to a seat that already existed.
+pub(crate) fn refuse_moved(st: &State, ev: &Evidence, alias: &str, names: Names<'_>) -> Result<()> {
+    let handed_over = match names {
+        Names::Holder(seat) => seat.binding.designated_at != seat.created_at,
+        Names::Free => false,
+    };
     let suffix = format!(":freed:{alias}");
     let moved = st.root_actions.iter().any(|(key, freed)| {
+        let by = freed.evidence.as_ref();
         key.ends_with(&suffix)
-            && match &freed.evidence {
-                Some(newer) => newer.at > ev.at,
-                None => names == Names::Holder && freed.at > ev.at,
-            }
+            && (by.is_some_and(|words| words.at > ev.at)
+                || handed_over
+                    && freed.at > ev.at
+                    && !by.is_some_and(|words| same_prompt(words, ev)))
     });
     if moved {
         return refuse(

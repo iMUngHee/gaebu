@@ -137,7 +137,7 @@ pub fn set_manager(
             let id = crate::authz::resolve_member(st, Some(&team), member)?;
             let target = &st.members[&id];
             if target.binding.alias == member {
-                ops::refuse_moved(st, &evidence, member, ops::Names::Holder)?;
+                ops::refuse_moved(st, &evidence, member, ops::Names::Holder(target))?;
             }
             if !authz::is_below(st, &actor.member, &id)
                 || target.binding.state != BindingState::Bound

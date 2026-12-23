@@ -93,10 +93,11 @@ unique among the team's active members.
   lift, or than a later release, rebind, dismissal or team cancellation of the
   same target, and when they already released a target that is held again.
   Words that name an alias mean whoever held it when they were said. They are
-  refused when a later directive took the alias from its seat, and, if they
-  name a seated member, when a commander moved it to another alias since. Each
-  time an alias leaves its seat is kept in `root_actions` under a `freed` key;
-  a commander's own rebind has no evidence there. A dismissal is refused
+  refused when a later directive took the alias from its seat. They are also
+  refused when a commander, or an earlier directive that ran late, freed the
+  alias after them and it then went to another existing seat. Each time an
+  alias leaves its seat is kept in `root_actions` under a `freed` key; a
+  commander's own decision has no evidence there. A dismissal is refused
   whenever its alias went to the seat after the words.
   Repeating a directive whose seat has since ended or moved, or with other
   arguments, is refused with `conflict`. A Schedule item keeps no trace of a
