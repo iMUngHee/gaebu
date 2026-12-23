@@ -455,6 +455,19 @@ fn scoped_verbs_cannot_be_delegated_over_no_scope() {
     )
     .unwrap();
 }
+
+#[test]
+fn missing_grant_names_the_verb_and_requested_scope() {
+    let (s, _, b, _) = setup();
+    let requested = ["Src/**".into(), "res:Cargo".into()];
+    let err = authz::require(&s, &b.member, Verb::Assign, &requested).unwrap_err();
+    assert_eq!(err.reason, Reason::NoGrant);
+    assert_eq!(err.message, "missing assign grant for src/**, res:cargo");
+    let err = authz::require(&s, &b.member, Verb::Open, &[]).unwrap_err();
+    assert_eq!(err.reason, Reason::NoGrant);
+    assert_eq!(err.message, "missing open grant");
+}
+
 #[test]
 fn scope_refusals_say_what_is_allowed() {
     let (mut s, a, b, c) = setup();

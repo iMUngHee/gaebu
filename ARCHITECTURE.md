@@ -111,7 +111,7 @@ Each entry waits for the maintainer. Once decided it moves to
 | Show an answer after it was given | `Escalation::answer` is stored, but `duty show` and the card print neither the question nor the answer | Print both in `duty show`, and the last answer on the card |
 | Put questions to the human in the panel's band | `BoardView::user_queue` reaches the panel but not `bandSummary` | Count it first in the band |
 | Show blocked work and holds to the commander | A commander's card lists its own duties. Subordinates' blocked duties appear on the board, and only a Schedule manager's card counts blocked items | Add a short list of subordinate duties that need a decision |
-| Name what is missing in `no_grant` | The refusal names neither the verb nor who can grant it, and `me` prints no grants | Name the verb, the scope and the nearest holder; print own grants in `me` |
+| Help a member find a grantor | A missing verb refusal names the verb and requested scope. `me` omits grants | Name the nearest superior able to delegate it and show own grants in `me` |
 | Descriptions and examples in `--help` | 28 subcommands have no description | Describe every subcommand, then deny a missing one in a test |
 | Which commands MCP offers | A member blocks, waits, amends, cancels, renews a lease, changes seats and units other than `bu form`, and grants or revokes only from the command line | Add blocking, waiting and renewing first; keep root directives out, and decide whether `schedule_adopt` with `path` should leave |
 | Hide cancelled teams | The board lists them until they are purged | Hide them by default, with a flag to show them |

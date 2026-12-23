@@ -174,7 +174,8 @@ is `invalid_scope`, including empty segments, `.`, `..`, `\`, `:`, a leading
 `res:**` in an accepted duty's scope. Delegating `assign`, `amend`, `cancel`
 or `arbitrate` over no scope is refused `invalid_argument`, since every later
 use would be refused; `open` and `reassign` also work unscoped. A duty may
-have no scope, but its assignee then takes no lease. An `out_of_scope`
+have no scope, but its assignee then takes no lease. When the member lacks
+the requested verb, `no_grant` names it and any requested patterns. An `out_of_scope`
 refusal names the requested patterns and what the grant or the accepted
 duties allow.
 

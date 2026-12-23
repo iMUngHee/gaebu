@@ -27,7 +27,11 @@ pub fn require(st: &State, member: &str, verb: Verb, scope: &[String]) -> Result
         .filter(|g| g.verbs.contains(&verb))
         .collect();
     if grants.is_empty() {
-        return refuse(Reason::NoGrant, "verb not granted");
+        let mut message = format!("missing {verb:?} grant").to_lowercase();
+        if !scope.is_empty() {
+            message.push_str(&format!(" for {}", scope.join(", ")));
+        }
+        return refuse(Reason::NoGrant, message);
     }
     let parent: Vec<_> = grants
         .iter()
