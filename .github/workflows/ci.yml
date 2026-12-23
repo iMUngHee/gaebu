@@ -6,7 +6,7 @@ on:
   pull_request:
 
 jobs:
-  rust:
+  gate:
     strategy:
       fail-fast: false
       matrix:
@@ -17,7 +17,17 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
-      - run: cargo fmt --check
-      - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo test
-      - run: cargo build --release
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+      # The runners have no claude command, so the mod is tested before a push.
+      - run: scripts/check.sh --skip mod
+        shell: bash
+
+  # The oldest compiler Cargo.toml promises.
+  msrv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.89
+      - run: cargo check --locked

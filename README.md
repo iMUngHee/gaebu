@@ -234,7 +234,25 @@ one JSON file replaced atomically under an OS lock, plus small per-session
 event logs. Gaebu has no daemon and makes no network calls. It talks to other
 sessions only through `pager send`.
 
+## Contributing
+
+[ARCHITECTURE.md](ARCHITECTURE.md) says what each module owns, which way
+dependencies point and how to add a command. [CONVENTIONS.md](CONVENTIONS.md)
+has the rules and what to do when a change is corrected.
+
+```sh
+git config core.hooksPath .githooks     # once per clone: check before a push
+cargo install --locked cargo-deny       # once: the dependency check needs it
+scripts/check.sh --fast                 # format, lints, layers, rules, licenses
+scripts/check.sh                        # also tests, the mod, advisories, release
+```
+
+On Windows run the scripts from Git Bash. The `mod` step needs the `claude`
+command; `scripts/check.sh --skip mod` leaves it out and says so.
+
 ## Releasing
+
+Run `scripts/check.sh` first.
 
 Every version bump comes with patch notes. In the same commit:
 
@@ -244,7 +262,7 @@ Every version bump comes with patch notes. In the same commit:
    what changed for someone running Gaebu, with commit ids, and an
    Upgrading note on state compatibility and what to restart.
 
-`tests/changelog.rs` fails `cargo test`, and so CI, while either is missing.
+`tests/changelog.rs` fails the gate, and so CI, while either is missing.
 
 ## License
 
