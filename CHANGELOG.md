@@ -105,6 +105,9 @@ the state, and anything to do after upgrading.
   occupied again.
 - A Codex member whose session is over no longer becomes vacant by itself.
   Rebind or dismiss it.
+- Copy the updated `rules/gaebu.md` wherever agents load it from (6f388a1).
+  It has them record the human's reply with `gaebu answer`, which 0.10.0
+  cannot do.
 - Restart MCP servers and Claude Code sessions, so that they run the same
   version as the CLI.
 
