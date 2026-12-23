@@ -3,7 +3,7 @@
 mod common;
 
 use gaebu::identity::{self, Caller, Source};
-use gaebu::model::{State, Tool};
+use gaebu::model::{Binding, BindingState, State, Tool};
 use gaebu::pager::{HostStatus, Pager, WhoAmI, parse_who, parse_whoami};
 use gaebu::{Reason, Result};
 
@@ -156,6 +156,48 @@ fn parse_who_reads_pager_output_verbatim() {
     assert_eq!(parse_who(wider), expected);
 }
 
+fn bound(session: &str) -> Binding {
+    Binding {
+        state: BindingState::Bound,
+        alias: "old".into(),
+        session_id: Some(session.into()),
+        tool: None,
+        designated_at: 0,
+        bound_at: Some(1),
+        vacated_at: None,
+        vacated_reason: None,
+    }
+}
+
+#[test]
+fn presence_follows_the_bound_session_when_an_alias_changes_hands() {
+    use gaebu::pager::Hosts;
+    let roster = Hosts::from_json(
+        r#"{"sessions":[
+        {"name":"old","session":"s1","host":"gone","presence":"gone"},
+        {"name":"new","session":"s2","host":"gone","presence":"available"},
+        {"name":"idle","session":"s3","host":"gone","presence":"unknown"},
+        {"name":"future","session":"s4","host":"live","presence":"away"}
+    ]}"#,
+    )
+    .unwrap();
+    assert_eq!(roster.status(&bound("s1")), HostStatus::Gone);
+    assert_eq!(roster.status(&bound("s2")), HostStatus::Live);
+    for session in ["s3", "s4", "missing"] {
+        assert_eq!(roster.status(&bound(session)), HostStatus::Unknown);
+    }
+    for bad in [
+        "{",
+        "{}",
+        r#"{"sessions":[{"session":"s1","host":"gone"}]}"#,
+    ] {
+        assert_eq!(
+            Hosts::from_json(bad).unwrap_err().reason,
+            Reason::PagerUnavailable
+        );
+    }
+}
+
 /// The real adapter, run against a script that records how it was called.
 #[cfg(unix)]
 #[test]
@@ -171,6 +213,8 @@ fn cli_pager_runs_pager_with_the_documented_arguments() {
         &script,
         format!(
             "#!/bin/sh\nfor arg in \"$@\"; do printf '%s\\n' \"$arg\"; done >> '{}'\n\
+             if [ \"$1\" = version ]; then cat \"$0.version\"; exit $?; fi\n\
+             if [ \"$3\" = --json ]; then cat \"$0.json\"; exit $?; fi\n\
              printf 'NAME  TOOL    ROOT  HOST  LAST    THREAD\\nold   claude  /tmp  gone  3d ago  unknown\\n'\n",
             calls.display()
         ),
@@ -182,9 +226,39 @@ fn cli_pager_runs_pager_with_the_documented_arguments() {
         program: script,
     };
 
+    let version = dir.join("pager.version");
+    std::fs::write(&version, "pager 0.10.0 (54b696f7a4c8)").unwrap();
+    assert_eq!(pager.hosts().unwrap_err().reason, Reason::PagerUnavailable);
+    std::fs::remove_file(&calls).unwrap();
+    std::fs::write(&version, "pager 0.9.3").unwrap();
+
     // The whole history is asked for, so a session long gone is still listed.
-    assert_eq!(pager.hosts().unwrap().status("old"), HostStatus::Gone);
-    assert_eq!(std::fs::read_to_string(&calls).unwrap(), "who\n--all\n");
+    assert_eq!(
+        pager.hosts().unwrap().status(&bound("s-old")),
+        HostStatus::Gone
+    );
+    assert_eq!(
+        std::fs::read_to_string(&calls).unwrap(),
+        "who\n--all\n--json\nversion\nwho\n--all\n"
+    );
+
+    std::fs::remove_file(&calls).unwrap();
+    let roster = dir.join("pager.json");
+    std::fs::write(
+        &roster,
+        r#"{"sessions":[{"session":"s-old","presence":"available"}]}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        pager.hosts().unwrap().status(&bound("s-old")),
+        HostStatus::Live
+    );
+    std::fs::write(&roster, "{").unwrap();
+    assert_eq!(pager.hosts().unwrap_err().reason, Reason::PagerUnavailable);
+    assert_eq!(
+        std::fs::read_to_string(&calls).unwrap(),
+        "who\n--all\n--json\nwho\n--all\n--json\n"
+    );
 
     std::fs::remove_file(&calls).unwrap();
     pager

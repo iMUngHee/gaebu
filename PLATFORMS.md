@@ -84,6 +84,9 @@ physical power-loss persistence remains untested.
 
 ## Pending checks
 
+- Windows and macOS: exercise binding refresh with a real pager 0.10 roster.
+  On Linux an isolated Gaebu home vacated a gone Claude session and kept a
+  Codex session whose host was gone but whose presence was unknown.
 - Windows: implement directory flush in `store::sync_dir` by opening the directory
   with backup semantics and flushing it; verify on a native Windows filesystem
   with the archive tests. Until then power loss can leave an archive hole; recover

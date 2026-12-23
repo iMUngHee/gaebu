@@ -230,7 +230,7 @@ impl<'a> Scan<'a> {
             .filter(|id| Some(*id) != waiting_on)
             .filter_map(|id| self.seated(id))
             .filter(|member| member.team == team && !authz::bu_cancelled(self.st, &member.bu))
-            .find(|member| self.hosts.status(&member.binding.alias) != HostStatus::Gone)
+            .find(|member| self.hosts.status(&member.binding) != HostStatus::Gone)
             .map_or(Recipient::Human, |member| {
                 Recipient::Member(self.party(member))
             })
@@ -368,7 +368,7 @@ impl<'a> Scan<'a> {
                 continue;
             }
             if let Some(assignee) = self.seated(&duty.assignee)
-                && self.hosts.status(&assignee.binding.alias) == HostStatus::Gone
+                && self.hosts.status(&assignee.binding) == HostStatus::Gone
             {
                 let anchor = assignee.binding.session_id.clone().unwrap_or_default();
                 let detail = format!("host of {} reported gone", assignee.binding.alias);
@@ -486,7 +486,7 @@ impl<'a> Scan<'a> {
             self.seated(&m.id).is_some()
                 && !authz::bu_cancelled(self.st, &m.bu)
                 && !self.held(&m.bu)
-                && self.hosts.status(&m.binding.alias) != HostStatus::Gone
+                && self.hosts.status(&m.binding) != HostStatus::Gone
                 && self.below(&m.id).is_empty()
                 && !self.has_open_duty(&m.id)
         })

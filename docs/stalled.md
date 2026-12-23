@@ -12,7 +12,10 @@ gaebu stalled --after 30      # waits of at least 30 minutes (default 10)
 
 The command needs no session and belongs to no team. It reads the state, the
 session logs the hooks write, each team's registered Schedule and one
-`pager who --all`. It changes none of them: it does not refresh bindings, so
+`pager who --all --json` roster. It looks up the bound session's `presence`.
+If the command fails, Gaebu tries the text roster from `pager who --all` only
+when `pager version` reports a release before 0.10. Invalid JSON is a read
+error. Stall detection does not refresh bindings, so
 a seat pager reports gone stays bound until a member's own command observes
 it. The only thing it may create is an empty Gaebu home, when there was none.
 

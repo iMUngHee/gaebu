@@ -67,7 +67,9 @@ unique among the team's active members.
     with `conflict` when that session already holds another live seat: one
     that is not dismissed and whose bu and team are not cancelled or closed.
   - `vacant`: the session was observed gone, the alias moved, or the seat was
-    rebound. Only a Claude session is observed gone: many Codex sessions share
+    rebound. With pager 0.10 or later, Gaebu checks `presence` by session id.
+    The older text roster identifies seats by alias and reports the host.
+    Only a Claude session is observed gone: many Codex sessions share
     one process, so its end proves nothing about one of them. A Codex seat
     whose session is over stays bound until it is rebound or dismissed.
   - "quiet" is not stored. A card shows it when a bound session has gone

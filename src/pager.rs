@@ -1,8 +1,10 @@
 //! pager adapter. gaebu never reads pager's database; it only runs the
-//! `pager` CLI (`whoami`, `who`, `send`). A trait so tests use a fake.
+//! `pager` CLI (`whoami`, `who`, `version`, `send`). A trait so tests use a fake.
 
 use crate::error::{Error, Reason, Result};
-use crate::model::NoticeKind;
+use crate::model::{Binding, NoticeKind};
+use serde::Deserialize;
+use std::collections::BTreeMap;
 use std::io::Read;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -16,40 +18,67 @@ pub struct WhoAmI {
     pub tool: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum HostStatus {
+    #[serde(rename = "available")]
     Live,
     Gone,
+    #[serde(other)]
     Unknown,
 }
 
-/// One reading of `pager who --all`: the HOST status of every listed alias.
+/// Pager before 0.10 reports only aliases. An alias can change hands, so use
+/// the bound session whenever the roster identifies it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Hosts {
-    rows: Vec<(String, HostStatus)>,
-    unlisted: HostStatus,
+pub enum Hosts {
+    Sessions(BTreeMap<String, HostStatus>),
+    Aliases(BTreeMap<String, HostStatus>),
+    Uniform(HostStatus),
 }
 
 impl Hosts {
-    /// An alias the roster does not list is `Unknown`.
+    pub fn from_json(text: &str) -> Result<Self> {
+        #[derive(Deserialize)]
+        struct Roster {
+            sessions: Vec<Row>,
+        }
+        #[derive(Deserialize)]
+        struct Row {
+            session: String,
+            presence: HostStatus,
+        }
+        let roster: Roster = serde_json::from_str(text).map_err(|e| {
+            Error::new(
+                Reason::PagerUnavailable,
+                format!("invalid pager roster: {e}"),
+            )
+        })?;
+        Ok(Self::Sessions(
+            roster
+                .sessions
+                .into_iter()
+                .map(|row| (row.session, row.presence))
+                .collect(),
+        ))
+    }
+
     pub fn from_rows(rows: Vec<(String, HostStatus)>) -> Self {
-        Hosts {
-            rows,
-            unlisted: HostStatus::Unknown,
-        }
+        Self::Aliases(rows.into_iter().collect())
     }
-    /// Every alias has `status`.
+
     pub fn all(status: HostStatus) -> Self {
-        Hosts {
-            rows: Vec::new(),
-            unlisted: status,
-        }
+        Self::Uniform(status)
     }
-    pub fn status(&self, alias: &str) -> HostStatus {
-        self.rows
-            .iter()
-            .find(|(name, _)| name == alias)
-            .map_or(self.unlisted, |(_, status)| *status)
+
+    pub fn status(&self, binding: &Binding) -> HostStatus {
+        match self {
+            Self::Sessions(rows) => binding.session_id.as_ref().and_then(|id| rows.get(id)),
+            Self::Aliases(rows) => rows.get(&binding.alias),
+            Self::Uniform(status) => Some(status),
+        }
+        .copied()
+        .unwrap_or(HostStatus::Unknown)
     }
 }
 
@@ -103,9 +132,25 @@ impl Pager for CliPager {
     fn hosts(&self) -> Result<Hosts> {
         // Without `--all` pager hides a session that has been gone for long,
         // which would read as unknown and keep its seat bound.
-        Ok(Hosts::from_rows(parse_who(
-            &self.output(&["who", "--all"])?,
-        )))
+        match self.output(&["who", "--all", "--json"]) {
+            Ok(text) => Hosts::from_json(&text),
+            Err(error) => {
+                // A failed lookup on a modern pager must not turn an alias
+                // into evidence that the bound session ended.
+                let version = self.output(&["version"])?;
+                let minor = version
+                    .strip_prefix("pager 0.")
+                    .and_then(|v| v.split_once('.'))
+                    .and_then(|(n, _)| n.parse::<u32>().ok());
+                if matches!(minor, Some(0..=9)) {
+                    Ok(Hosts::from_rows(parse_who(
+                        &self.output(&["who", "--all"])?,
+                    )))
+                } else {
+                    Err(error)
+                }
+            }
+        }
     }
 
     fn send(&self, message: &Message<'_>) -> Result<()> {

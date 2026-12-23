@@ -132,7 +132,7 @@ pub fn refresh_bindings(store: &Store, pager: &dyn Pager) -> Result<Vec<String>>
             .get_or_insert_with(|| pager.hosts())
             .as_ref()
             .map_or(crate::pager::HostStatus::Unknown, |hosts| {
-                hosts.status(&member.binding.alias)
+                hosts.status(&member.binding)
             });
         let reason = if status == crate::pager::HostStatus::Gone {
             Some("pager_gone")

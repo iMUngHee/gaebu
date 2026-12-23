@@ -1799,7 +1799,26 @@ fn refresh_calls_who_once() {
     );
     assert_eq!(state_of("two"), BindingState::Bound);
 
-    // Only an alias the roster reports gone loses its seat.
+    // A reused alias cannot vacate a different session's seat.
+    *pager.roster.borrow_mut() = Some(
+        Hosts::from_json(
+            r#"{"sessions":[
+        {"name":"one","session":"previous","presence":"gone"},
+        {"name":"renamed","session":"s-three","presence":"gone"}
+    ]}"#,
+        )
+        .unwrap(),
+    );
+    assert_eq!(
+        gaebu::identity::refresh_bindings(&store, &pager)
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(state_of("one"), BindingState::Bound);
+    assert_eq!(state_of("three"), BindingState::Vacant);
+
+    // A legacy roster only identifies seats by alias.
     *pager.roster.borrow_mut() = Some(Hosts::from_rows(vec![
         ("one".into(), HostStatus::Live),
         ("two".into(), HostStatus::Gone),
@@ -1808,7 +1827,7 @@ fn refresh_calls_who_once() {
     assert_eq!(vacated.len(), 1);
     assert_eq!(state_of("two"), BindingState::Vacant);
     assert_eq!(state_of("one"), BindingState::Bound);
-    assert_eq!(state_of("three"), BindingState::Bound);
+    assert_eq!(state_of("three"), BindingState::Vacant);
 }
 
 #[test]
