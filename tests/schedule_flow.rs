@@ -6,7 +6,7 @@ use gaebu::{
     model::*,
     ops::{self, SeedSpec},
     pager::{HostStatus, Pager, WhoAmI},
-    schedule,
+    schedule, schedule_view,
     store::{CLI_DEADLINE, EventKind, Store},
 };
 use serde_json::{Value, json};
@@ -143,7 +143,7 @@ impl Fixture {
             .unwrap()
             .team
             .clone();
-        schedule::view(&self.store, &st, &team).unwrap()["manager"]["evidence"]
+        schedule_view::view(&self.store, &st, &team).unwrap()["manager"]["evidence"]
             .as_str()
             .unwrap()
             .to_owned()

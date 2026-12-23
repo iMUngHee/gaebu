@@ -1,5 +1,6 @@
 use gaebu::card::{self, MAX_LINES};
 use gaebu::model::*;
+use gaebu::{board, stage};
 use std::collections::BTreeSet;
 
 fn binding(alias: &str, session: &str) -> Binding {
@@ -168,7 +169,7 @@ fn board_orders_parent_before_child_independent_of_allocated_ids() {
     st.bus.get_mut("b-2").unwrap().parent = Some("b-z".into());
     st.teams.get_mut("t-1").unwrap().root_bu = "b-z".into();
     st.members.get_mut("m-1").unwrap().bu = "b-z".into();
-    let board = card::board(&st, 1_000, None, &|_| Some(1_000));
+    let board = board::board(&st, 1_000, None, &|_| Some(1_000));
     assert_eq!(board.teams[0].bus[0].id, "b-z");
     assert_eq!(board.teams[0].bus[1].parent.as_deref(), Some("b-z"));
 }
@@ -297,9 +298,9 @@ fn dismissed_member_has_no_card() {
 #[test]
 fn card_quiet_at_exactly_two_hours() {
     let st = fixture();
-    let c = card::build(&st, "m-3", card::QUIET_AFTER_MS, Some(0)).unwrap();
+    let c = card::build(&st, "m-3", stage::QUIET_AFTER_MS, Some(0)).unwrap();
     assert_eq!(c.binding, "quiet");
-    let c = card::build(&st, "m-3", card::QUIET_AFTER_MS - 1, Some(0)).unwrap();
+    let c = card::build(&st, "m-3", stage::QUIET_AFTER_MS - 1, Some(0)).unwrap();
     assert_eq!(c.binding, "bound");
 }
 
@@ -375,9 +376,9 @@ fn escalation(duty: &str) -> Escalation {
 
 #[test]
 fn stage_first_matching_row() {
-    use card::Stage::*;
+    use stage::Stage::*;
     let now = 1_000;
-    let stage = |st: &State, seen: Option<Ms>| card::stage(st, &st.duties["d-1"], now, seen);
+    let stage = |st: &State, seen: Option<Ms>| stage::stage(st, &st.duties["d-1"], now, seen);
     let with = |f: &dyn Fn(&mut State)| {
         let mut st = fixture();
         f(&mut st);
@@ -391,7 +392,7 @@ fn stage_first_matching_row() {
     let st = with(&|s| s.members.get_mut("m-3").unwrap().binding.state = BindingState::Pending);
     assert_eq!(stage(&st, Some(now)), Vacant);
     assert_eq!(
-        card::stage(&fixture(), &fixture().duties["d-1"], 3 * 3_600_000, Some(0)),
+        stage::stage(&fixture(), &fixture().duties["d-1"], 3 * 3_600_000, Some(0)),
         Vacant
     );
     // 5 막힘, 4 수락 대기

@@ -1,7 +1,6 @@
 //! Command line. `run` returns the process exit code: 0 done, 1 refused
 //! (a typed reason is printed), 2 usage error.
 
-use crate::card;
 use crate::error::{Error, Reason, Result};
 use crate::evidence;
 use crate::identity::{self, Caller};
@@ -9,6 +8,7 @@ use crate::model::{Actor, DutyStatus, LeaseMode, RecordKind, State, Tool, Verb, 
 use crate::ops::{self, DutySpec, Outcome, SeedSpec};
 use crate::pager::{CliPager, Pager};
 use crate::store::{self, ComposerRecord, EventKind, Store};
+use crate::{board, card};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use serde::Serialize;
 use std::ffi::OsString;
@@ -659,7 +659,7 @@ fn team_of(st: &State, actor: &Actor) -> Option<String> {
     st.members.get(&actor.member).map(|m| m.team.clone())
 }
 
-fn print_board(v: &card::BoardView) {
+fn print_board(v: &board::BoardView) {
     println!("[개부 명부] rev {}", v.rev);
     for t in &v.teams {
         println!("팀 {} ({}) — {}", t.name, t.status, t.commander);
@@ -793,8 +793,8 @@ fn dispatch(cmd: Cmd, json: bool, pager: &dyn Pager) -> Result<()> {
                 eprintln!("gaebu: binding refresh skipped: {e}");
             }
             let st = store.read_view()?;
-            let mut v = card::board(&st, now_ms(), None, &|sid| store.last_seen(sid));
-            card::enrich_board(&store, &st, &mut v);
+            let mut v = board::board(&st, now_ms(), None, &|sid| store.last_seen(sid));
+            board::enrich(&store, &st, &mut v);
             if since.as_deref() == Some(v.token.as_str()) {
                 if json {
                     println!(

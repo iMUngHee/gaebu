@@ -2398,7 +2398,7 @@ pub(crate) fn record_change(
     let (kind, team) = record;
     let team = team.to_owned();
     let actor_session = actor.binding.session_id.clone();
-    let actor_name = crate::card::display(st, actor);
+    let actor_name = titles::display(st, actor);
     let team_name = st
         .teams
         .get(&team)

@@ -351,13 +351,3 @@ pub(super) fn adopt(store: &Store, caller: &Caller, args: &Input) -> Result<Valu
         }))
     })
 }
-
-pub(crate) fn predecessor_duty(st: &State, team: &str, duty: &Duty) -> bool {
-    st.schedules.get(team).is_some_and(|registration| {
-        registration.predecessors.contains(&duty.team)
-            && duty
-                .schedule_ref
-                .as_ref()
-                .is_some_and(|reference| reference.schedule_id == registration.schedule_id)
-    })
-}

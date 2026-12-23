@@ -8,6 +8,7 @@
 
 mod archive;
 pub mod authz;
+pub mod board;
 pub mod card;
 pub mod cli;
 pub mod compact;
@@ -21,7 +22,9 @@ pub mod ops;
 pub mod pager;
 mod purge;
 pub mod schedule;
+pub mod schedule_view;
 pub mod scope;
+pub mod stage;
 pub mod stalled;
 pub mod store;
 pub mod titles;

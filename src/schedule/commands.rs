@@ -300,7 +300,13 @@ pub fn call(
         let st = store.read_current()?;
         let member = crate::authz::member_for_session(&st, &caller.session_id)
             .ok_or_else(|| Error::new(Reason::NotMember, "session has no member"))?;
-        return presentation::show(store, &st, &member.team, &input);
+        return crate::schedule_view::show(
+            store,
+            &st,
+            &member.team,
+            input.item.as_deref(),
+            input.all,
+        );
     }
     let input = Input::parse(args)?;
     let result = match name {

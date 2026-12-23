@@ -559,7 +559,7 @@ fn check_tombstone(item: &Item, retired: &Retired) -> Result<()> {
     Ok(())
 }
 
-pub(super) struct Loaded {
+pub(crate) struct Loaded {
     pub items: Vec<Item>,
     pub expired_rows: u64,
 }
@@ -661,7 +661,7 @@ fn verify_segment(
     Ok(Some(items))
 }
 
-pub(super) fn load(schedule_path: &Path, schedule: &Schedule) -> Result<Loaded> {
+pub(crate) fn load(schedule_path: &Path, schedule: &Schedule) -> Result<Loaded> {
     load_observed(schedule_path, schedule, |_| Ok(()))
 }
 
@@ -721,7 +721,7 @@ fn load_observed(
     Ok(loaded)
 }
 
-pub(super) fn lookup(schedule_path: &Path, schedule: &Schedule, id: &str) -> Result<Item> {
+pub(crate) fn lookup(schedule_path: &Path, schedule: &Schedule, id: &str) -> Result<Item> {
     if schedule.schema_version == 1 {
         let retired = schedule
             .retired
@@ -783,7 +783,7 @@ pub(super) fn require_all_segments(schedule_path: &Path, schedule: &Schedule) ->
     Ok(())
 }
 
-pub(super) fn read_with_migration_retry<T>(
+pub(crate) fn read_with_migration_retry<T>(
     schedule_path: &Path,
     schedule: &Schedule,
     mut read: impl FnMut(&Schedule) -> Result<T>,

@@ -383,7 +383,7 @@ fn delegated_schedule_nested_team_hold_and_review_work_through_cli() {
         0
     );
     let st = store.read().unwrap();
-    let joined = gaebu::schedule::view(&store, &st, &master.team).unwrap();
+    let joined = gaebu::schedule_view::view(&store, &st, &master.team).unwrap();
     let item = joined["items"][0]["id"].as_str().unwrap().to_owned();
     let spec = serde_json::json!({"intent":"full CLI flow","outcome":"verified work","scope":["src/**"],"decision_rights":"implementation","escalate_on":[],"done_criteria":"review evidence"}).to_string();
     assert_eq!(
@@ -446,7 +446,7 @@ fn delegated_schedule_nested_team_hold_and_review_work_through_cli() {
         0
     );
     let st = store.read().unwrap();
-    let joined = gaebu::schedule::view(&store, &st, &master.team).unwrap();
+    let joined = gaebu::schedule_view::view(&store, &st, &master.team).unwrap();
     assert_eq!(joined["items"][0]["stage"], "review");
     pager.as_session("manager-session");
     assert_eq!(
@@ -472,7 +472,7 @@ fn delegated_schedule_nested_team_hold_and_review_work_through_cli() {
     );
     let st = store.read().unwrap();
     assert_eq!(
-        gaebu::schedule::view(&store, &st, &master.team).unwrap()["items"],
+        gaebu::schedule_view::view(&store, &st, &master.team).unwrap()["items"],
         serde_json::json!([])
     );
     let mut card = gaebu::card::build(&st, &master.id, now_ms(), Some(now_ms())).unwrap();
@@ -1188,7 +1188,7 @@ fn source_from_other_session_refused() {
     assert_eq!(store.read().unwrap().duties[&lint.id].source, lint.source);
 }
 
-fn mcp_board(store: &Store, pager: &FakePager, thread: &str) -> gaebu::card::BoardView {
+fn mcp_board(store: &Store, pager: &FakePager, thread: &str) -> gaebu::board::BoardView {
     let input = format!(
         "{}\n",
         serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
@@ -1202,7 +1202,7 @@ fn mcp_board(store: &Store, pager: &FakePager, thread: &str) -> gaebu::card::Boa
 }
 
 /// Stage of every duty in a board view.
-fn board_stages(v: &gaebu::card::BoardView) -> Vec<(String, gaebu::card::Stage)> {
+fn board_stages(v: &gaebu::board::BoardView) -> Vec<(String, gaebu::stage::Stage)> {
     let mut out: Vec<_> = v
         .teams
         .iter()
@@ -1286,11 +1286,11 @@ fn board_and_card_agree_on_stage() {
             .map(|d| (d.id.clone(), d.stage))
             .collect();
         from_card.sort();
-        let cli = gaebu::card::board(&st, now, None, &|sid| store.last_seen(sid));
+        let cli = gaebu::board::board(&st, now, None, &|sid| store.last_seen(sid));
         let mcp = mcp_board(&store, &pager, "s-gapu");
         assert_eq!(board_stages(&cli), from_card, "quiet={quiet}");
         assert_eq!(board_stages(&mcp), from_card, "quiet={quiet}");
-        use gaebu::card::Stage;
+        use gaebu::stage::Stage;
         let worked = if quiet { Stage::Vacant } else { Stage::Working };
         assert!(
             from_card.contains(&(ids[2].clone(), worked)),
@@ -1312,10 +1312,10 @@ fn board_since_detects_quiet_transition() {
         .update_sighting(|s| s.last_seen = Some(gaebu::model::now_ms()))
         .unwrap();
     let st = store.read().unwrap();
-    let before = gaebu::card::board(&st, gaebu::model::now_ms(), None, &|sid| {
+    let before = gaebu::board::board(&st, gaebu::model::now_ms(), None, &|sid| {
         store.last_seen(sid)
     });
-    let again = gaebu::card::board(&st, gaebu::model::now_ms(), None, &|sid| {
+    let again = gaebu::board::board(&st, gaebu::model::now_ms(), None, &|sid| {
         store.last_seen(sid)
     });
     assert_eq!(before.token, again.token, "nothing changed: same token");
@@ -1327,7 +1327,7 @@ fn board_since_detects_quiet_transition() {
         })
         .unwrap();
     let st = store.read().unwrap();
-    let committed = gaebu::card::board(&st, gaebu::model::now_ms(), None, &|sid| {
+    let committed = gaebu::board::board(&st, gaebu::model::now_ms(), None, &|sid| {
         store.last_seen(sid)
     });
     assert_ne!(committed.rev, before.rev);
@@ -1342,7 +1342,7 @@ fn board_since_detects_quiet_transition() {
         .update_sighting(|s| s.last_seen = Some(gaebu::model::now_ms() - 3 * 3_600_000))
         .unwrap();
     let st = store.read().unwrap();
-    let after = gaebu::card::board(&st, gaebu::model::now_ms(), None, &|sid| {
+    let after = gaebu::board::board(&st, gaebu::model::now_ms(), None, &|sid| {
         store.last_seen(sid)
     });
     assert_eq!(after.rev, before.rev);
@@ -1352,7 +1352,9 @@ fn board_since_detects_quiet_transition() {
     );
     let stages = board_stages(&after);
     assert!(
-        stages.iter().all(|(_, s)| *s == gaebu::card::Stage::Vacant),
+        stages
+            .iter()
+            .all(|(_, s)| *s == gaebu::stage::Stage::Vacant),
         "{stages:?}"
     );
     // The CLI answers `unchanged` only for the current token.

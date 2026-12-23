@@ -4,7 +4,7 @@
 
 use crate::pager::Pager;
 use crate::store::Store;
-use crate::{Error, Reason, Result, card, identity, model, ops};
+use crate::{Error, Reason, Result, board, card, identity, model, ops};
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};
 
@@ -237,8 +237,8 @@ fn call(
             return serde_json::to_value(card)
                 .map_err(|e| Error::new(Reason::InvalidArgument, e.to_string()));
         }
-        let mut view = card::board(&st, now, Some(&member.team), &|sid| store.last_seen(sid));
-        card::enrich_board(store, &st, &mut view);
+        let mut view = board::board(&st, now, Some(&member.team), &|sid| store.last_seen(sid));
+        board::enrich(store, &st, &mut view);
         return serde_json::to_value(view)
             .map_err(|e| Error::new(Reason::InvalidArgument, e.to_string()));
     }

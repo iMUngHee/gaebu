@@ -595,14 +595,14 @@ fn maintain(
 /// Hot contracts use the caller's snapshot; archive reads lock against truncation.
 pub fn full_duty(store: &Store, st: &State, session: &str, duty: &str) -> Result<Duty> {
     if st.duties.contains_key(duty) {
-        return crate::card::full_duty(st, session, duty).cloned();
+        return authz::readable_duty(st, session, duty).cloned();
     }
     let _lock = store::lock(store.home(), "state.lock", store::CLI_DEADLINE)?;
     let st = store.read_view()?;
     let member = authz::member_for_session(&st, session)
         .ok_or_else(|| Error::new(Reason::NotMember, "session has no active seat"))?;
     if st.duties.contains_key(duty) {
-        return crate::card::full_duty(&st, session, duty).cloned();
+        return authz::readable_duty(&st, session, duty).cloned();
     }
     if let Some(found) = archived_duty(store, &st, &member.team, duty)? {
         return Ok(found);
@@ -611,7 +611,7 @@ pub fn full_duty(store: &Store, st: &State, session: &str, duty: &str) -> Result
         let mut unavailable = false;
         for predecessor in &registration.predecessors {
             match archived_duty(store, &st, predecessor, duty) {
-                Ok(Some(found)) if crate::schedule::predecessor_duty(&st, &member.team, &found) => {
+                Ok(Some(found)) if authz::predecessor_duty(&st, &member.team, &found) => {
                     return Ok(found);
                 }
                 Ok(_) => (),

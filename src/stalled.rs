@@ -15,6 +15,7 @@ use crate::model::{
     TeamStatus, WaitOn,
 };
 use crate::pager::{HostStatus, Hosts, Pager};
+use crate::schedule::ItemStage;
 use crate::store::{EventKind, GLOBAL_MARKERS, Store};
 use crate::{authz, ops};
 use serde::Serialize;
@@ -446,49 +447,28 @@ impl<'a> Scan<'a> {
     /// Judge the team's ready Schedule items; returns how many items are
     /// live, or `None` when the Schedule could not be read.
     fn schedule(&mut self, team: &str) -> Option<usize> {
-        if !self.st.schedules.contains_key(team) {
-            return Some(0);
-        }
-        let view = match crate::schedule::view(self.store, self.st, team) {
-            Ok(view) if view.get("error").is_none() => view,
-            Ok(view) => {
-                self.unknown(
-                    team,
-                    team,
-                    format!("Schedule unreadable: {}", view["error"]),
-                );
-                return None;
-            }
+        let items = match crate::schedule::item_states(self.store, self.st, team) {
+            Ok(items) => items,
             Err(error) => {
                 self.unknown(team, team, format!("Schedule unreadable: {error}"));
                 return None;
             }
         };
-        let items = view["items"].as_array().cloned().unwrap_or_default();
-        let mut live = 0;
+        let live = items.iter().filter(|item| item.stage.is_live()).count();
         let mut judged = std::collections::BTreeSet::new();
-        for item in &items {
-            let stage = item["stage"].as_str().unwrap_or_default();
-            if !matches!(stage, "complete" | "cancelled") {
-                live += 1;
-            }
-            if stage != "ready" {
-                continue;
-            }
-            let Some(id) = item["id"].as_str() else {
-                continue;
-            };
-            // Dispatch belongs to the head of the item's own bu. The view is
+        for item in items.iter().filter(|item| item.stage == ItemStage::Ready) {
+            // Dispatch belongs to the head of the item's own bu. The items are
             // in Schedule order, so a master is judged on its first ready
             // item only: one report says there is work to hand out.
-            if let Some(master) = item["master"]["member"]
-                .as_str()
+            if let Some(master) = item
+                .master
+                .as_deref()
                 .and_then(|member| self.seated(member))
                 .filter(|master| !self.held(&master.bu))
                 && judged.insert(master.id.clone())
                 && self.has_room(master)
             {
-                self.resting(Kind::ReadyButIdle, team, id, master, "");
+                self.resting(Kind::ReadyButIdle, team, &item.id, master, "");
             }
         }
         Some(live)

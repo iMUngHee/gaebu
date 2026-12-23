@@ -2715,7 +2715,7 @@ fn duplicate_pending_notice_not_queued() {
 
 #[test]
 fn hold_survives_cancel_with_terminal_stage() {
-    use gaebu::card::{Stage, stage};
+    use gaebu::stage::{Stage, stage};
     type Cancel = fn(&mut State, &Actor, &str);
     let cancels: [(&str, Cancel); 3] = [
         ("duty", |s, a, d| {

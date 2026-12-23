@@ -11,17 +11,16 @@ use std::{
     time::Instant,
 };
 
-mod archive;
+pub(crate) mod archive;
 mod commands;
 mod dispatch;
 mod handoff;
 mod operations;
-mod presentation;
 mod runtime;
+mod state;
 pub use commands::{ScheduleCmd, call, human_hold, reserve, run_cli, tools};
-pub(crate) use handoff::predecessor_duty;
-pub use presentation::view;
 pub use runtime::{compact, register, set_manager, transaction};
+pub use state::{AttemptState, ItemStage, ItemState, in_order, item_state, item_states};
 
 const MAX_BYTES: usize = 2 * 1024 * 1024;
 const MAX_ITEMS: usize = 2_000;
@@ -707,7 +706,7 @@ fn origin(st: &State, team: &str, id: &str) -> OriginRef {
     }
 }
 
-fn matching_origin(st: &State, team: &str, reference: &OriginRef) -> bool {
+pub(crate) fn matching_origin(st: &State, team: &str, reference: &OriginRef) -> bool {
     !st.runtime_id.is_empty() && reference.runtime_id == st.runtime_id && reference.team == team
 }
 

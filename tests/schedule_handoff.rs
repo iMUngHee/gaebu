@@ -6,7 +6,7 @@ use gaebu::{
     model::*,
     ops::{self, SeedSpec},
     pager::{HostStatus, Pager, WhoAmI},
-    schedule,
+    schedule, schedule_view,
     store::{CLI_DEADLINE, EventKind, Store},
 };
 use serde_json::{Value, json};
@@ -688,7 +688,7 @@ fn adopter_reads_predecessor_duty() {
         Reason::NoGrant
     );
     assert_eq!(
-        gaebu::card::full_duty(&st, &f.teams[1].worker.session_id, duty)
+        gaebu::authz::readable_duty(&st, &f.teams[1].worker.session_id, duty)
             .unwrap()
             .id,
         duty
@@ -1625,7 +1625,7 @@ fn held_duty_shows_as_held_before_it_is_accepted() {
         })
         .unwrap();
     let st = f.store.read_current().unwrap();
-    let view = schedule::view(&f.store, &st, &f.teams[0].id).unwrap();
+    let view = schedule_view::view(&f.store, &st, &f.teams[0].id).unwrap();
     assert_eq!(view["items"][0]["stage"], "held", "{view}");
     assert!(
         view["items"][0]["reasons"]
@@ -1636,7 +1636,7 @@ fn held_duty_shows_as_held_before_it_is_accepted() {
         "{view}"
     );
     let card = gaebu::card::build(&st, &f.teams[0].worker_id, now_ms(), Some(now_ms())).unwrap();
-    assert_eq!(card.duties[0].stage, gaebu::card::Stage::Held);
+    assert_eq!(card.duties[0].stage, gaebu::stage::Stage::Held);
     let actor = Actor {
         member: f.teams[0].worker_id.clone(),
         session_id: f.teams[0].worker.session_id.clone(),

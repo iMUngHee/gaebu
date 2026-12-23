@@ -310,3 +310,29 @@ pub fn resolve_bu(st: &State, team: Option<&str>, reference: &str) -> Result<Str
         )),
     }
 }
+
+/// The full contract of a duty still in the state, ended ones included, for a
+/// session of its team or of the team that took its Schedule over.
+pub fn readable_duty<'a>(st: &'a State, session: &str, duty: &str) -> Result<&'a Duty> {
+    let member = member_for_session(st, session)
+        .ok_or_else(|| Error::new(Reason::NotMember, "session has no active seat"))?;
+    let duty = st
+        .duties
+        .get(duty)
+        .ok_or_else(|| Error::new(Reason::NotFound, "duty not found"))?;
+    if member.team != duty.team && !predecessor_duty(st, &member.team, duty) {
+        return Err(Error::new(Reason::NoGrant, "duty belongs to another team"));
+    }
+    Ok(duty)
+}
+
+/// Whether `duty` came from a team whose Schedule `team` took over.
+pub fn predecessor_duty(st: &State, team: &str, duty: &Duty) -> bool {
+    st.schedules.get(team).is_some_and(|registration| {
+        registration.predecessors.contains(&duty.team)
+            && duty
+                .schedule_ref
+                .as_ref()
+                .is_some_and(|reference| reference.schedule_id == registration.schedule_id)
+    })
+}
