@@ -11,6 +11,16 @@ the state, and anything to do after upgrading.
 
 ## 0.11.0 — 2026-12-24
 
+### Added
+
+- `gaebu answer <id> --evidence "<words>"` records the human's reply to a
+  question in their queue. The member who asked quotes the human's whole
+  current prompt. Before, that member could only withdraw the question, and
+  the reply was lost (ab317cf).
+- `duty show` and MCP `duty_get` list the questions about a duty and their
+  answers, and the card shows the newest answer that still matters. An answer
+  stays readable while its duty is open (ab317cf).
+
 ### Fixed
 
 - A seat in a cancelled team, or in a cancelled or closed bu, no longer
