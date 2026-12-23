@@ -494,12 +494,58 @@ test('narrow pane uses its body width rather than the wider terminal viewport', 
   }
 })
 
+test('a commander uses card duties until the first board and keeps that board on refresh failure', async ($, on) => {
+  let failed = true
+  mountedWith(on, { run: argv => {
+    if (argv.includes('me') && argv.includes('--json')) return ran(JSON.stringify({ ...CARD, superior: null }))
+    if (argv.includes('board')) return failed ? ran('offline', 1) : ran(JSON.stringify({ ...BOARD, user_queue: ['pending decision'] }))
+    return operationsRun(argv)
+  } })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /PARTIAL/ })).toBeDefined()
+  expect(await ui.find({ type: 'Button', key: 'select-d-1' })).toBeDefined()
+  failed = false
+  await ui.press({ key: 'refresh' })
+  expect(await ui.find({ type: 'Button', key: 'select-d-8' })).toBeDefined()
+  failed = true
+  await ui.press({ key: 'refresh' })
+  expect(await ui.find({ type: 'Text', text: /PARTIAL/ })).toBeDefined()
+  expect(await ui.find({ type: 'Button', key: 'select-d-8' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /pending decision/ })).toBeDefined()
+  await ui.press({ key: 'nav-organization' })
+  expect(await ui.find({ type: 'Button', text: /대장군부/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('movement follows displayed order and filtered refresh skips resolved rows', async ($, on) => {
+  let resolved = false
+  mountedWith(on, { run: argv => {
+    const items = resolved ? SCHEDULE.items.slice(1) : [...SCHEDULE.items].reverse()
+    return argv.includes('me') && argv.includes('--json')
+      ? ran(JSON.stringify({ ...CARD, schedule: { ...SCHEDULE, items } })) : operationsRun(argv)
+  } })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'select-d-9' })
+  await ui.press({ key: 'move-next' })
+  expect(await ui.find({ type: 'Text', text: /^> S-019/ })).toBeDefined()
+  await ui.press({ key: 'move-prev' })
+  expect(await ui.find({ type: 'Text', text: /^> d-9/ })).toBeDefined()
+  await ui.press({ key: 'filter-attention' })
+  await ui.press({ key: 'select-S-018' })
+  resolved = true
+  await ui.press({ key: 'refresh' })
+  expect(await ui.find({ type: 'Text', text: /^> d-8/ })).toBeDefined()
+  await ui.unmount()
+})
+
 test('refresh preserves selected stable item across reordered snapshots', async ($, on) => {
   let reversed = false
   mountedWith(on, { run: argv => operationsRun(argv, { reversed }) })
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  await ui.press({ key: 'move-next' })
+  await ui.press({ key: 'select-S-019' })
   reversed = true
   await ui.press({ key: 'refresh' })
   await ui.press({ key: 'nav-detail' })
@@ -648,6 +694,7 @@ test('cancelled schedule work keeps its live duty out of standalone working rows
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(await ui.find({ type: 'Button', key: 'select-w-cancelled' })).toBeDefined()
   expect(await ui.find({ type: 'Button', key: 'select-d-cancelled-live' })).toBeUndefined()
+  await ui.press({ key: 'select-w-cancelled' })
   expect(await ui.find({ type: 'Text', text: /남은 소임과 자원을 정리한다/ })).toBeDefined()
   await ui.unmount()
 })
@@ -682,7 +729,9 @@ test('large queues keep the selected stable row inside the bounded visible slice
   mountedWith(on, { run: argv => argv.includes('me') && argv.includes('--json') ? ran(JSON.stringify({ ...CARD, schedule })) : operationsRun(argv) })
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal', viewport: { columns: 80, rows: 24 }, props: { ...PANE.props, scroll: { offset: 0, bodyRows: 24 } } })
+  await ui.press({ key: 'select-S-1' })
   for (let index = 0; index < 20; index += 1) await ui.press({ key: 'move-next' })
+  expect(await ui.find({ type: 'Text', text: /지금 응답할 판단이 없습니다/ })).toBeUndefined()
   expect(await ui.find({ type: 'Button', key: 'select-S-21' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /작업 .*\/83/ })).toBeDefined()
   expect((await ui.findAll({ type: 'Button', text: /긴 작업/ })).length).toBeLessThan(20)

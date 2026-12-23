@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderInput, RenderElement } from 'claude-code'
 import type { CardDuty, CardView, DeskView } from '../types'
-import { attentionRows, bandSummary, contractFields, renderDesk, seatOf, workRows } from './operations'
+import { bandSummary, contractFields, renderDesk, seatOf, visibleRows, workRows } from './operations'
 import { json, object, parseBoard, parseCard, parseDuty } from './contracts'
 
 // CLI snapshots own operational facts. Atoms retain a session-tagged last-good
@@ -91,6 +91,7 @@ async function refreshSnapshot($: Ctx, capturedSession: string, capturedGenerati
   if (!current()) return
   const parsed = boardResult.ok ? parseBoard(boardResult.text) : null
   const nextBoard = parsed && 'unchanged' in parsed ? known : parsed && 'teams' in parsed && Array.isArray(parsed.teams) ? parsed : null
+  const board = nextBoard ?? known
   const partial = !textResult.ok || nextBoard === null
   const now = await $.clock.now()
   if (!current()) return
@@ -100,25 +101,26 @@ async function refreshSnapshot($: Ctx, capturedSession: string, capturedGenerati
     last_success: partial ? previousHealth.last_success : now, session: capturedSession,
   }
   await update($, snapshot, state => !current() ? state : ({
-    card: next, board: nextBoard ?? known,
+    card: next, board,
     text: textResult.ok ? textResult.text.trim() : previous.text ? `[STALE] 위치 카드 갱신 실패; gaebu me로 다시 확인\n${previous.text}` : '',
     health: nextHealth,
   }))
-  const rows = workRows(next, nextBoard ?? known)
+  const rows = workRows(next, board)
   await update($, view, previous => {
     if (!current()) return previous
+    const eligible = visibleRows(rows, previous.attention)
     const selected = previous.selected?.startsWith('member:') || previous.selected?.startsWith('bu:')
-      ? previous.selected : rows.some(row => row.id === previous.selected) ? previous.selected : rows[0]?.id ?? null
+      ? previous.selected : eligible.some(row => row.id === previous.selected) ? previous.selected : eligible[0]?.id ?? null
     return { ...previous, selected }
   })
   if (!current()) return
-  const invalidated = nextBoard?.token !== known?.token || next.hash !== before?.hash
+  const invalidated = board?.token !== known?.token || next.hash !== before?.hash
     || next.schedule?.revision !== before?.schedule?.revision || next.schedule?.schedule_id !== before?.schedule?.schedule_id
   if (invalidated) {
     await update($, detail, () => ({ selected: null, duties: [], loading: false, error: null }))
     if ((await read($, view)).tab === 'detail') await loadDetail($)
   }
-  $.ui.status(`개부: ${seatOf(next)} / ${bandSummary(next, nextBoard ?? known, nextHealth)}`)
+  $.ui.status(`개부: ${seatOf(next)} / ${bandSummary(next, board, nextHealth)}`)
   announce($, before, next)
 }
 
@@ -242,7 +244,7 @@ export const register: Register = on => {
         const state = await read($, snapshot)
         const rows = workRows(state.card, state.board)
         await update($, view, previous => {
-          const eligible = previous.attention ? attentionRows(rows) : rows
+          const eligible = visibleRows(rows, previous.attention)
           const index = eligible.findIndex(row => row.id === previous.selected)
           const target = eligible[(Math.max(0, index) + delta + eligible.length) % eligible.length]
           return target ? { ...previous, selected: target.id } : previous
@@ -254,7 +256,7 @@ export const register: Register = on => {
         const rows = workRows(state.card, state.board)
         await update($, view, previous => {
           const attention = !previous.attention
-          const eligible = attention ? attentionRows(rows) : rows
+          const eligible = visibleRows(rows, attention)
           return { ...previous, attention, selected: eligible.some(row => row.id === previous.selected) ? previous.selected : eligible[0]?.id ?? null }
         })
       },
