@@ -26,13 +26,13 @@ the state, and anything to do after upgrading.
   - A duty needs an outcome and done criteria, when issued and when amended.
   - A refused `schedule init` leaves no file behind.
 - A human directive that is retried late no longer undoes a newer one
-  (2ca4b43, 639f769, fc8702b). Words older than a later release, rebind,
-  dismissal or team cancellation of the same target, or older than the hold
-  they would lift, are refused with `no_user_evidence`. So are words naming an
-  alias that left its seat since; before, a late `dismiss` could remove
-  whoever held the alias by then. The same directive with other arguments, or
-  for a seat that has since ended or moved, is refused with `conflict`. In
-  both cases ask the human to say it again.
+  (2ca4b43, 639f769, fc8702b, cd50acf). Words older than a later release,
+  rebind, dismissal or team cancellation of the same target, or older than the
+  hold they would lift, are refused with `no_user_evidence`. So are words
+  naming an alias that left its seat since; before, a late `dismiss` could
+  remove whoever held the alias by then. The same directive with other
+  arguments, or for a seat that has since ended or moved, is refused with
+  `conflict`. In both cases ask the human to say it again.
 - A Codex member keeps its seat and leases when the Codex process restarts.
   pager's roster shows the old process as gone until the session's next hook,
   and Gaebu took that for the end of the session (a0007f1).
