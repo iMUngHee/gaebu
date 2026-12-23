@@ -215,6 +215,7 @@ fn run_budget(
         }
         let mut st = store.read_view()?;
         let seat = authz::bound_seat(&st, &input.session_id);
+        let seated = seat.is_some();
         member_known = seat.is_some_and(|m| authz::live_seat(&st, m));
         // A seat designated for this session may wait beside a cancelled one.
         let pending = st
@@ -247,13 +248,23 @@ fn run_budget(
                     s.pending_checked_rev = Some(st.rev);
                 });
             }
-            let who = asked?;
-            if who.session_id != input.session_id {
-                return Err(Error::new(
-                    Reason::UnresolvedCaller,
-                    "pager returned a different session",
-                ));
-            }
+            let who = match asked {
+                Ok(who) if who.session_id == input.session_id => who,
+                other => {
+                    let error = other.err().unwrap_or_else(|| {
+                        Error::new(
+                            Reason::UnresolvedCaller,
+                            "pager returned a different session",
+                        )
+                    });
+                    if !seated {
+                        return Err(error);
+                    }
+                    // The cancelled seat's card is still owed.
+                    eprintln!("gaebu: hook pending seat not checked: {error}");
+                    break 'confirm;
+                }
+            };
             if let Some(alias) = who.alias
                 && st.members.values().any(|m| {
                     m.binding.state == model::BindingState::Pending

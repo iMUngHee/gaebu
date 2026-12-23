@@ -176,9 +176,11 @@ pub(super) fn human_hold(
         let index = item_index(&document.schedule, args.text("item")?)?;
         let item = &mut document.schedule.items[index];
         if release {
-            if item.hold.take().is_none() {
+            let Some(hold) = &item.hold else {
                 return Err(Error::new(Reason::NotFound, "no hold on this item"));
-            }
+            };
+            ops::may_release(hold, &ev)?;
+            item.hold = None;
         } else {
             if item.hold.is_some() {
                 return Err(conflict("item already held; release it first"));

@@ -45,6 +45,23 @@ pub fn root_appoint(
                 ),
             );
         }
+        let seat = &st.members[&appointed.commander];
+        if !authz::live_seat(st, seat) || seat.binding.alias != alias {
+            return refuse(
+                Reason::Conflict,
+                format!(
+                    "these words already appointed {alias} to team {}, and that seat has since \
+                     ended or moved; ask the human again",
+                    appointed.name
+                ),
+            );
+        }
+        if title.is_some_and(|title| title != seat.title) {
+            return refuse(
+                Reason::Conflict,
+                format!("these words already appointed {alias} as {}", seat.title),
+            );
+        }
         let confirms = ev.strength == Strength::Explicit
             && action
                 .evidence
@@ -231,6 +248,15 @@ pub fn root_assign(
                 "alias already assigned; use move or rebind",
             );
         }
+        if st.root_actions.contains_key(&key) {
+            return refuse(
+                Reason::Conflict,
+                format!(
+                    "these words already assigned {alias}, and that seat has since ended or \
+                     moved; ask the human again"
+                ),
+            );
+        }
         let id = add_member(
             st,
             now,
@@ -353,6 +379,15 @@ pub fn root_rebind(
     let m = find_member(st, member)?.clone();
     let key = root_key(ev, "rebind", &m.id);
     if st.root_actions.contains_key(&key) {
+        if m.binding.alias != new_alias {
+            return refuse(
+                Reason::Conflict,
+                format!(
+                    "these words already rebound {}; its alias is {}",
+                    m.id, m.binding.alias
+                ),
+            );
+        }
         return Ok(out("already rebound", vec![m.id]));
     }
     newer(ev, m.created_at)?;
@@ -407,7 +442,17 @@ pub fn root_hold(
             format!("bu {bu} is cancelled or closed; there is no work to hold"),
         );
     }
-    let hold = crate::model::Hold {
+    let lifted_since = st.root_actions.iter().any(|(key, action)| {
+        key.ends_with(&format!(":release:{target}"))
+            && action.evidence.as_ref().is_some_and(|e| e.at > ev.at)
+    });
+    if lifted_since {
+        return refuse(
+            Reason::NoUserEvidence,
+            format!("the human released {target} after these words; ask again to hold it"),
+        );
+    }
+    let hold = Hold {
         evidence: ev.clone(),
         until: until.into(),
         at: now,
@@ -443,7 +488,11 @@ pub fn root_release(st: &mut State, now: Ms, ev: &Evidence, target: &str) -> Res
     require_root_evidence(st, ev)?;
     let key = root_key(ev, "release", target);
     let (team, author) = hold_target(st, ev, target)?;
-    let Some(old) = hold_slot(st, target)?.take() else {
+    let slot = hold_slot(st, target)?;
+    if let Some(hold) = slot {
+        may_release(hold, ev)?;
+    }
+    let Some(old) = slot.take() else {
         if st.root_actions.contains_key(&key) {
             return Ok(out("already released", vec![target.into()]));
         }
@@ -468,6 +517,21 @@ pub fn root_release(st: &mut State, now: Ms, ev: &Evidence, target: &str) -> Res
     Ok(out("released", vec![target.into()]))
 }
 
+/// Words the human said before the hold was placed do not lift it, so a
+/// retried release cannot undo a newer hold.
+pub(crate) fn may_release(hold: &Hold, ev: &Evidence) -> Result<()> {
+    if !same_prompt(&hold.evidence, ev) && ev.at < hold.evidence.at {
+        return refuse(
+            Reason::NoUserEvidence,
+            format!(
+                "these words are older than the hold ('{}'); ask the human to release it",
+                hold.evidence.quote
+            ),
+        );
+    }
+    Ok(())
+}
+
 /// The team of a hold target and the caller's member in it.
 fn hold_target(st: &State, ev: &Evidence, target: &str) -> Result<(String, String)> {
     let team = if let Some(d) = st.duties.get(target) {
@@ -477,20 +541,13 @@ fn hold_target(st: &State, ev: &Evidence, target: &str) -> Result<(String, Strin
     } else {
         return refuse(Reason::NotFound, "hold target must be a duty or bu id");
     };
-    let caller = st
-        .members
-        .values()
-        .find(|m| {
-            m.team == team
-                && m.status == MemberStatus::Active
-                && m.binding.state == BindingState::Bound
-                && m.binding.session_id.as_deref() == Some(&ev.session_id)
-        })
+    let caller = authz::bound_seat(st, &ev.session_id)
+        .filter(|m| m.team == team)
         .ok_or_else(|| Error::new(Reason::NotMember, "caller session is not in that team"))?;
     Ok((team, caller.id.clone()))
 }
 
-fn hold_slot<'a>(st: &'a mut State, target: &str) -> Result<&'a mut Option<crate::model::Hold>> {
+fn hold_slot<'a>(st: &'a mut State, target: &str) -> Result<&'a mut Option<Hold>> {
     if let Some(d) = st.duties.get_mut(target) {
         return Ok(&mut d.hold);
     }
@@ -837,10 +894,31 @@ pub fn bu_close(st: &mut State, now: Ms, actor: &Actor, bu: &str) -> Result<Outc
     {
         return refuse(Reason::Conflict, "open duties, leases or child bus remain");
     }
+    // Whoever sat in a bu closed earlier may have been seated again since; the
+    // old seat then stays behind, or one alias or session would hold two.
+    let replaced = |member: &Member| {
+        let other = |seat: Option<&Member>| {
+            seat.is_some_and(|seat| seat.id != member.id && authz::live_seat(st, seat))
+        };
+        other(authz::alias_holder(st, &member.binding.alias))
+            || other(
+                member
+                    .binding
+                    .session_id
+                    .as_deref()
+                    .and_then(|session| authz::bound_seat(st, session)),
+            )
+    };
+    let returning: Vec<_> = st
+        .members
+        .values()
+        .filter(|m| m.bu == bu && m.status == MemberStatus::Active && !replaced(m))
+        .map(|m| m.id.clone())
+        .collect();
     let returned: Vec<_> = st
         .members
         .values_mut()
-        .filter(|member| member.bu == bu && member.status == MemberStatus::Active)
+        .filter(|member| returning.contains(&member.id))
         .map(|member| {
             member.bu = parent.id.clone();
             if member.id == b.head {

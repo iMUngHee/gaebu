@@ -3389,3 +3389,149 @@ fn duty_needs_an_outcome_and_done_criteria() {
     }
     assert!(s.duties.is_empty());
 }
+
+#[test]
+fn retried_directive_does_not_undo_a_newer_one() {
+    let (mut s, a, b, _) = setup();
+    let duty = accept(&mut s, &a, &b);
+    let first = hev("root-session", 30);
+    let lifted = hev("child-session", 31);
+    let second = hev("root-session", 32);
+    ops::root_hold(&mut s, 40, &first, &duty, "review").unwrap();
+    ops::root_release(&mut s, 41, &lifted, &duty).unwrap();
+    // The human lifted it after the first words, so their retry is stale.
+    let error = ops::root_hold(&mut s, 42, &first, &duty, "review").unwrap_err();
+    assert_eq!(error.reason, Reason::NoUserEvidence);
+    assert!(s.duties[&duty].hold.is_none());
+
+    ops::root_hold(&mut s, 43, &second, &duty, "review").unwrap();
+    let error = ops::root_release(&mut s, 44, &lifted, &duty).unwrap_err();
+    assert_eq!(error.reason, Reason::NoUserEvidence);
+    assert!(s.duties[&duty].hold.is_some());
+}
+
+#[test]
+fn retried_assign_does_not_seat_a_dismissed_member_again() {
+    let mut s = State::default();
+    ops::root_appoint(&mut s, 10, &ev(10), "boss", None, "p", None).unwrap();
+    let words = ev(11);
+    let hand = ["hand".to_string()];
+    ops::root_assign(&mut s, 11, &words, &hand, "boss").unwrap();
+    ops::root_dismiss(&mut s, 20, &ev(20), "hand").unwrap();
+    let error = ops::root_assign(&mut s, 21, &words, &hand, "boss").unwrap_err();
+    assert_eq!(error.reason, Reason::Conflict);
+    ops::root_assign(&mut s, 30, &ev(30), &hand, "boss").unwrap();
+}
+
+#[test]
+fn retried_appoint_does_not_replace_a_cancelled_team() {
+    let mut s = State::default();
+    let inferred = Evidence {
+        strength: Strength::Inferred,
+        ..ev(10)
+    };
+    let explicit = Evidence {
+        strength: Strength::Explicit,
+        ..ev(10)
+    };
+    ops::root_appoint(&mut s, 10, &inferred, "boss", Some("one"), "p", None).unwrap();
+    ops::root_cancel_team(&mut s, 20, &ev(20), "one").unwrap();
+    for words in [&inferred, &explicit] {
+        assert_eq!(
+            ops::root_appoint(&mut s, 21, words, "boss", None, "p", None)
+                .unwrap_err()
+                .reason,
+            Reason::Conflict
+        );
+    }
+    assert_eq!(s.teams.len(), 1);
+}
+
+#[test]
+fn repeated_directive_with_other_arguments_is_refused() {
+    let mut s = State::default();
+    let words = ev(10);
+    let boss = ops::root_appoint(&mut s, 10, &words, "boss", None, "p", Some("대장군"))
+        .unwrap()
+        .ids[0]
+        .clone();
+    ops::root_appoint(&mut s, 11, &words, "boss", None, "p", Some("대장군")).unwrap();
+    assert_eq!(
+        ops::root_appoint(&mut s, 12, &words, "boss", None, "p", Some("위장군"))
+            .unwrap_err()
+            .reason,
+        Reason::Conflict
+    );
+    let words = ev(20);
+    ops::root_rebind(&mut s, 20, &words, &boss, "moved").unwrap();
+    ops::root_rebind(&mut s, 21, &words, &boss, "moved").unwrap();
+    assert_eq!(
+        ops::root_rebind(&mut s, 22, &words, &boss, "elsewhere")
+            .unwrap_err()
+            .reason,
+        Reason::Conflict
+    );
+}
+
+#[test]
+fn closing_a_legacy_bu_leaves_a_replaced_seat_behind() {
+    let (mut s, a, b, c) = setup();
+    let root = s_bu(&a, &s);
+    let bu = legacy_bu_below(&mut s, &root, &b.member);
+    s.members.get_mut(&c.member).unwrap().bu = bu.clone();
+    s.bus.get_mut(&bu).unwrap().status = BuStatus::Closed;
+    let new = ops::member_add(&mut s, 20, &a, &root, "other", None)
+        .unwrap()
+        .ids[0]
+        .clone();
+    ops::bu_close(&mut s, 21, &a, &bu).unwrap();
+    assert_eq!(s.members[&c.member].bu, bu, "its alias has a new seat");
+    assert_eq!(s.members[&b.member].bu, root);
+    let live: Vec<_> = s
+        .members
+        .values()
+        .filter(|m| m.binding.alias == "other" && authz::live_seat(&s, m))
+        .map(|m| m.id.clone())
+        .collect();
+    assert_eq!(live, [new]);
+}
+
+#[test]
+fn a_session_seated_elsewhere_cannot_hold_through_its_cancelled_seat() {
+    let (mut s, a, b, _) = setup();
+    let duty = accept(&mut s, &a, &b);
+    let bu = ops::bu_open(&mut s, 30, &a, &b.member, None, &[], &scope())
+        .unwrap()
+        .ids[0]
+        .clone();
+    ops::bu_cancel(&mut s, 31, &a, &bu, "stop").unwrap();
+    let mut out = ops::root_appoint(&mut s, 40, &ev(40), "child", Some("b"), "p", None).unwrap();
+    ops::bind_own_seat(&mut s, 40, "child-session", Tool::Codex, "child", &mut out).unwrap();
+    let root = s_bu(&a, &s);
+    for target in [&root, &duty] {
+        assert_eq!(
+            ops::root_hold(&mut s, 50, &hev("child-session", 50), target, "wait")
+                .unwrap_err()
+                .reason,
+            Reason::NotMember
+        );
+    }
+}
+
+#[test]
+fn amended_duty_keeps_an_outcome_and_done_criteria() {
+    let (mut s, a, b, _) = setup();
+    let duty = accept(&mut s, &a, &b);
+    let version = s.duties[&duty].version;
+    let blank = DutySpec {
+        done_criteria: " ".into(),
+        ..spec()
+    };
+    assert_eq!(
+        ops::duty_amend(&mut s, 30, &a, &duty, version, blank)
+            .unwrap_err()
+            .reason,
+        Reason::InvalidArgument
+    );
+    assert_eq!(s.duties[&duty].done_criteria, "tests pass");
+}

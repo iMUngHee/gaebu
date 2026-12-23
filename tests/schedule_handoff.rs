@@ -1711,8 +1711,9 @@ fn schedule_change_is_refused_when_the_session_changed_teams_while_waiting() {
                 false,
             )
         });
-        // Long enough for the call to have read its team and to wait for the
-        // document. A slower call only misses the race; it cannot fail here.
+        // Normally long enough for the call to have read its team and to wait
+        // for the document. A slower call reads the new team instead, which
+        // has no such item or Schedule.
         std::thread::sleep(std::time::Duration::from_millis(300));
         f.store
             .transact(CLI_DEADLINE, |st| {
@@ -1724,9 +1725,10 @@ fn schedule_change_is_refused_when_the_session_changed_teams_while_waiting() {
             })
             .unwrap();
         lock.unlock().unwrap();
-        assert_eq!(
-            waiting.join().unwrap().unwrap_err().reason,
-            Reason::Conflict
+        let reason = waiting.join().unwrap().unwrap_err().reason;
+        assert!(
+            matches!(reason, Reason::Conflict | Reason::NotFound),
+            "{reason:?}"
         );
     });
     assert_eq!(fs::read(&f.path).unwrap(), before);
@@ -1742,19 +1744,65 @@ fn refused_init_leaves_no_file() {
 }
 
 #[test]
-fn mcp_issues_a_duty_by_title() {
+fn mcp_issues_a_duty_by_title_alias_or_id() {
     let f = Fixture::new();
-    let title = f.store.read_current().unwrap().members[&f.teams[0].worker_id]
-        .title
-        .clone();
-    f.mcp(
-        0,
-        "duty_issue",
-        json!({"assignee":title,"spec":{"intent":"i","outcome":"o","scope":["src/**"],"decision_rights":"r","escalate_on":[],"done_criteria":"d"}}),
-    );
+    let worker = &f.teams[0].worker_id;
+    let seat = f.store.read_current().unwrap().members[worker].clone();
+    let references = [seat.title, seat.binding.alias, seat.id];
+    for assignee in &references {
+        f.mcp(
+            0,
+            "duty_issue",
+            json!({"assignee":assignee,"spec":{"intent":"i","outcome":"o","scope":["src/**"],"decision_rights":"r","escalate_on":[],"done_criteria":"d"}}),
+        );
+    }
     let st = f.store.read_current().unwrap();
-    assert_eq!(
-        st.duties.values().next().unwrap().assignee,
-        f.teams[0].worker_id
-    );
+    assert_eq!(st.duties.len(), references.len());
+    assert!(st.duties.values().all(|duty| &duty.assignee == worker));
+}
+
+#[test]
+fn stale_release_does_not_lift_a_newer_item_hold() {
+    let f = Fixture::new();
+    let item = f.add("held", &[]);
+    let stale = "release this item now please";
+    let normalized = evidence::normalize(stale);
+    f.store
+        .session(&f.teams[0].worker.session_id)
+        .append(
+            now_ms(),
+            EventKind::UserPrompt,
+            Some(evidence::sha256_hex(&normalized)),
+            Some(normalized),
+            None,
+        )
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    let words = "hold this item until the next review";
+    f.prompt(0, words);
+    schedule::human_hold(
+        &f.store,
+        &f.teams[0].root,
+        &json!({"item":item,"until":"next review","evidence":words}),
+        false,
+    )
+    .unwrap();
+    let error = schedule::human_hold(
+        &f.store,
+        &f.teams[0].worker,
+        &json!({"item":item,"evidence":stale}),
+        true,
+    )
+    .unwrap_err();
+    assert_eq!(error.reason, Reason::NoUserEvidence, "{error}");
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    let newer = "release this item, I reviewed it";
+    f.prompt(0, newer);
+    schedule::human_hold(
+        &f.store,
+        &f.teams[0].root,
+        &json!({"item":item,"evidence":newer}),
+        true,
+    )
+    .unwrap();
 }

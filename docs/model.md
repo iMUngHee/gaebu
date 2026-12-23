@@ -64,7 +64,8 @@ unique among the team's active members.
     same alias for it. A root directive (`appoint`, `assign`, `rebind`) run
     by the session it names binds that seat in the same transaction, since
     no later hook would be woken to confirm it. The directive is refused
-    with `conflict` when that session already holds another seat.
+    with `conflict` when that session already holds another live seat: one
+    that is not dismissed and whose bu and team are not cancelled or closed.
   - `vacant`: the session was observed gone, the alias moved, or the seat was
     rebound.
   - "quiet" is not stored. A card shows it when a bound session has gone
