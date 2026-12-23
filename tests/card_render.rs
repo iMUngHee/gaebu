@@ -276,6 +276,7 @@ fn card_json_fields_match_contract() {
         "chain",
         "superior",
         "duties",
+        "stuck",
         "peers",
         "leases",
         "escalations",
@@ -390,6 +391,123 @@ fn escalation(duty: &str) -> Escalation {
         closed_at: None,
         superseded_by: None,
     }
+}
+
+/// A commander's card shows no duty of its own, so without this line work that
+/// cannot go on without them is only on the board.
+#[test]
+fn card_lists_the_duties_i_issued_that_cannot_go_on() {
+    let mut st = fixture();
+    let line = |st: &State| {
+        let c = card::build(st, "m-2", 1_000, None).unwrap();
+        let text = card::render(&c);
+        assert!(text.lines().count() <= card::MAX_LINES, "{text}");
+        let line = text
+            .lines()
+            .find(|l| l.starts_with("내 발령 중 "))
+            .map(str::to_owned);
+        assert_eq!(line.is_some(), !c.stuck.is_empty());
+        line
+    };
+    st.duties.get_mut("d-1").unwrap().issuer = "m-2".into();
+    assert_eq!(line(&st), None);
+    let duty = st.duties.get_mut("d-1").unwrap();
+    duty.status = DutyStatus::Blocked;
+    duty.note = Some("needs\na token".into());
+    assert_eq!(
+        line(&st),
+        Some("내 발령 중 멈춤: d-1 bepo [막힘] needs a token".into())
+    );
+    // Asking about it does not take the block off the issuer's list.
+    st.escalations.insert("e-1".into(), escalation("d-1"));
+    assert_eq!(
+        line(&st),
+        Some("내 발령 중 멈춤: d-1 bepo [막힘] needs a token".into())
+    );
+    // A hold is the human's to lift, and it wins over the block.
+    let mut held = st.duties["d-1"].clone();
+    held.id = "d-0".into();
+    held.hold = Some(hold("대협 확인"));
+    st.duties.insert("d-0".into(), held);
+    assert_eq!(
+        line(&st),
+        Some("내 발령 중 멈춤: d-1 bepo [막힘] needs a token / d-0 bepo [보류] 대협 확인".into())
+    );
+    // Others see nothing of it, and neither does the issuer once it ended.
+    assert!(
+        card::build(&st, "m-3", 1_000, None)
+            .unwrap()
+            .stuck
+            .is_empty()
+    );
+    st.duties.get_mut("d-1").unwrap().status = DutyStatus::Done;
+    st.duties.get_mut("d-0").unwrap().status = DutyStatus::Cancelled;
+    assert_eq!(line(&st), None);
+}
+
+/// The issuer's own holds and Schedule fill the card, and the line stays.
+#[test]
+fn card_keeps_the_stuck_duties_under_truncation() {
+    let mut st = fixture();
+    let base = st.duties["d-1"].clone();
+    for n in 0..9 {
+        let mut d = base.clone();
+        d.id = format!("d-1{n}");
+        d.hold = Some(hold("대협 확인"));
+        let (issuer, assignee) = if n < 4 {
+            ("m-1", "m-2")
+        } else {
+            ("m-2", "m-3")
+        };
+        d.issuer = issuer.into();
+        d.assignee = assignee.into();
+        st.duties.insert(d.id.clone(), d);
+    }
+    let mut c = card::build(&st, "m-2", 1_000, None).unwrap();
+    assert_eq!(c.stuck.len(), 5);
+    c.cancels = vec!["d-9".into()];
+    c.escalations = vec!["e-1: 질문".into()];
+    c.schedule = Some(serde_json::json!({
+        "role": "manager", "counts": {"ready": 1}, "next_action": "검수"
+    }));
+    let text = card::render(&c);
+    assert!(text.lines().count() <= MAX_LINES, "{text}");
+    assert!(text.contains("보류 +1"), "{text}");
+    let line = text.lines().find(|l| l.starts_with("내 발령 중 멈춤: "));
+    let line = line.unwrap_or_else(|| panic!("{text}"));
+    assert_eq!(line.matches("[보류]").count(), 3, "{line}");
+    assert!(line.ends_with(" / +2 (gaebu board)"), "{line}");
+    // Plain `gaebu me` prints this same cut card.
+    assert!(text.contains("… (gaebu me --json으로 전체 보기)"), "{text}");
+}
+
+#[test]
+fn card_puts_the_longest_stuck_duty_first() {
+    let mut st = fixture();
+    let mut d = st.duties["d-1"].clone();
+    d.issuer = "m-2".into();
+    d.status = DutyStatus::Blocked;
+    for (id, at) in [("d-10", 30), ("d-11", 20), ("d-2", 10)] {
+        d.id = id.into();
+        d.note = Some("wait".into());
+        d.updated_at = at;
+        st.duties.insert(id.into(), d.clone());
+    }
+    let ids = |st: &State| -> Vec<String> {
+        let c = card::build(st, "m-2", 1_000, None).unwrap();
+        let id = |s: &String| s.split(' ').next().unwrap().to_owned();
+        c.stuck.iter().map(id).collect()
+    };
+    assert_eq!(ids(&st), ["d-2", "d-11", "d-10"]);
+}
+
+#[test]
+fn card_names_the_hold_a_stuck_duty_inherits() {
+    let mut st = fixture();
+    st.duties.get_mut("d-1").unwrap().issuer = "m-2".into();
+    st.bus.get_mut("b-1").unwrap().hold = Some(hold("예산 확정"));
+    let c = card::build(&st, "m-2", 1_000, None).unwrap();
+    assert_eq!(c.stuck, ["d-1 bepo [보류] 예산 확정"]);
 }
 
 fn answered(id: &str, duty: Option<&str>, at: Ms) -> Escalation {

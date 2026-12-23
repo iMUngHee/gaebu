@@ -29,6 +29,10 @@ pub struct Card {
     pub chain: Vec<String>,
     pub superior: Option<String>,
     pub duties: Vec<CardDuty>,
+    /// Duties I issued that are blocked or held, blocked first: a block waits
+    /// for me, a hold for the human. The one unchanged for longest leads.
+    #[serde(default)]
+    pub stuck: Vec<String>,
     pub peers: Vec<String>,
     pub leases: Vec<String>,
     pub escalations: Vec<String>,
@@ -246,6 +250,31 @@ pub fn build(st: &State, member: &str, now: Ms, last_seen: Option<Ms>) -> Option
     // Held duties first, so truncation never hides them.
     duties.sort_by_key(|d| d.stage != Stage::Held);
 
+    let mut stuck: Vec<_> = st
+        .duties
+        .values()
+        .filter(|d| d.issuer == m.id && d.assignee != m.id)
+        .filter_map(|d| match stage(st, d, now, None) {
+            Stage::Ended => None,
+            Stage::Held => Some((Stage::Held, d)),
+            // The assignee's open question outranks the block in `stage`, but
+            // it may be addressed to someone else.
+            _ if d.status == DutyStatus::Blocked => Some((Stage::Blocked, d)),
+            _ => None,
+        })
+        .collect();
+    stuck.sort_by_key(|(stage, d)| (*stage != Stage::Blocked, d.updated_at));
+    let stuck = stuck.into_iter().map(|(stage, d)| {
+        let who = st
+            .members
+            .get(&d.assignee)
+            .map_or(d.assignee.as_str(), |m| &m.binding.alias);
+        let d = duty_view(st, d, now, None);
+        let why = d.hold.or(d.note).unwrap_or_default();
+        format!("{} {who} [{}] {}", d.id, stage.label(), clip(&why, 60))
+    });
+    let stuck: Vec<String> = stuck.collect();
+
     // Peers: same-bu members, the bu head, my direct subordinates.
     let mut peers: Vec<String> = st
         .members
@@ -337,6 +366,7 @@ pub fn build(st: &State, member: &str, now: Ms, last_seen: Option<Ms>) -> Option
         chain,
         superior,
         duties,
+        stuck,
         peers,
         leases,
         escalations,
@@ -482,6 +512,15 @@ fn render_body(c: &Card) -> String {
     if held.len() > 3 {
         keep.push(format!("보류 +{}", held.len() - 3));
     }
+    if !c.stuck.is_empty() {
+        let more = match c.stuck.len() {
+            0..=3 => String::new(),
+            n => format!(" / +{} (gaebu board)", n - 3),
+        };
+        let first = c.stuck.iter().take(3).map(String::as_str);
+        let first = first.collect::<Vec<_>>().join(" / ");
+        keep.push(format!("내 발령 중 멈춤: {first}{more}"));
+    }
     let mut extra: Vec<String> = Vec::new();
     if let Some(schedule) = &c.schedule {
         if let Some(error) = schedule.get("error").and_then(|v| {
@@ -557,7 +596,7 @@ fn render_body(c: &Card) -> String {
     let mut lines = keep;
     if extra.len() > free {
         lines.extend(extra.into_iter().take(free.saturating_sub(1)));
-        lines.push("… (gaebu me로 전체 보기)".into());
+        lines.push("… (gaebu me --json으로 전체 보기)".into());
     } else {
         lines.extend(extra);
     }

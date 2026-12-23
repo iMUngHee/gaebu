@@ -272,6 +272,7 @@ and exits 1.
 | `chain` | string[] | 대협 → commander → ... → me; the commander reads "가절월(추론)을 받은 …" when the root grant's evidence is inferred |
 | `superior` | string or null | superior's display name |
 | `duties` | object[] | open duties, held first: `id`, `status`, `stage`, `stage_label`, `outcome`, `scope`, `done_criteria`, `decision_rights`, `hold` (release condition, `(+N)` more), `source` (quote), full intent/escalation/plan/execution-root/version/note/issuer/assignee and original-unit fields |
+| `stuck` | string[] | duties I issued that are blocked or held, blocked first and then the longest unchanged, as `<id> <assignee's alias> [<막힘 or 보류>] <reason or release condition>`; the reason is cut at 60 characters; a block stays listed while a question about it is open; the text form names three and counts the rest |
 | `peers` | string[] | same-bu members, the bu head, direct subordinates, holders of leases overlapping my duties |
 | `leases` | string[] | my live leases as `<id> <key> <mode>` |
 | `escalations` | string[] | open escalations I raised or must answer |
@@ -282,8 +283,9 @@ and exits 1.
 | `hash` | string | sha256 of the card's semantic content, including its Schedule observation when registered |
 
 The text form (`gaebu me --card`, also what hooks inject) is at most 12 lines.
-Cancels, open escalations and up to three `보류: 소임 <id> — <until>` lines
-survive truncation; more holds collapse into `보류 +N`.
+Cancels, open escalations, up to three `보류: 소임 <id> — <until>` lines and the
+`내 발령 중 멈춤: …` line for `stuck` survive truncation; more holds collapse
+into `보류 +N`. A cut card points to `gaebu me --json` for the rest.
 
 ## Board JSON
 

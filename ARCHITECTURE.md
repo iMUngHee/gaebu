@@ -112,7 +112,6 @@ Each entry waits for the maintainer. Once decided it moves to
 
 | Decision | Evidence | Proposal |
 | --- | --- | --- |
-| Show blocked work and holds to the commander | A commander's card lists its own duties. Subordinates' blocked duties appear on the board, and only a Schedule manager's card counts blocked items | Add a short list of subordinate duties that need a decision |
 | Help a member find a grantor | A missing verb refusal names the verb and requested scope. `me` omits grants | Name the nearest superior able to delegate it and show own grants in `me` |
 | Descriptions and examples in `--help` | 28 subcommands have no description | Describe every subcommand, then deny a missing one in a test |
 | Which commands MCP offers | A member blocks, waits, amends, cancels, renews a lease, changes seats and units other than `bu form`, and grants or revokes only from the command line | Add blocking, waiting and renewing first; keep root directives out, and decide whether `schedule_adopt` with `path` should leave |
