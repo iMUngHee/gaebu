@@ -35,8 +35,10 @@ export function manages(card: CardView | null, schedule: ScheduleView | null): b
 export function workRows(card: CardView | null, board: BoardView | null): WorkRow[] {
   if (card === null) return []
   const schedule = scheduleOf(card, board)
-  const members = board?.teams.filter(team => team.name === card.team).flatMap(team => team.bus.flatMap(bu => bu.members)) ?? []
-  const duties = manages(card, schedule) && board !== null ? members.flatMap(member => member.duties) : card.duties
+  // A board kept from before a failed refresh may show only the seat's old team.
+  const teams = board?.teams.filter(team => team.name === card.team) ?? []
+  const members = teams.flatMap(team => team.bus.flatMap(bu => bu.members))
+  const duties = manages(card, schedule) && teams.length > 0 ? members.flatMap(member => member.duties) : card.duties
   const standalone = [...new Map(duties.map(duty => [duty.id, duty])).values()]
     .sort((a, b) => (DUTY_RANK[a.stage] ?? 7) - (DUTY_RANK[b.stage] ?? 7))
     .map(duty => ({

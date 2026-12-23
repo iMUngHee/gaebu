@@ -494,6 +494,23 @@ test('narrow pane uses its body width rather than the wider terminal viewport', 
   }
 })
 
+test('a commander seated in a new team keeps its duties while the board still shows the old one', async ($, on) => {
+  let moved = false
+  mountedWith(on, { run: argv => {
+    if (argv.includes('me') && argv.includes('--json')) return ran(JSON.stringify({ ...CARD, superior: null, team: moved ? 'next' : CARD.team }))
+    if (argv.includes('board')) return moved ? ran('offline', 1) : ran(JSON.stringify(BOARD))
+    return operationsRun(argv)
+  } })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Button', key: 'select-d-8' })).toBeDefined()
+  moved = true
+  await ui.press({ key: 'refresh' })
+  expect(await ui.find({ type: 'Text', text: /PARTIAL/ })).toBeDefined()
+  expect(await ui.find({ type: 'Button', key: 'select-d-1' })).toBeDefined()
+  await ui.unmount()
+})
+
 test('a commander uses card duties until the first board and keeps that board on refresh failure', async ($, on) => {
   let failed = true
   mountedWith(on, { run: argv => {
