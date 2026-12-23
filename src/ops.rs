@@ -35,7 +35,7 @@ pub use notice::{Notify, record_add};
 pub use org::{
     BuFormSpec, bu_cancel, bu_close, bu_form, bu_open, grant, member_add, member_move, revoke,
 };
-pub(crate) use root::{require_root_evidence, root_done, root_key};
+pub(crate) use root::{Names, refuse_moved, require_root_evidence, root_done, root_key};
 pub use root::{root_appoint, root_assign, root_cancel_team, root_dismiss, root_rebind};
 pub use seat::{bind_own_seat, confirm_binding, mark_vacant, member_rebind};
 pub use seed::{SeedSpec, dev_seed};
@@ -43,11 +43,11 @@ pub use title::title_set;
 pub(crate) use title::{manager_evidence, move_liaison_title};
 
 // Shared between the operations only.
-use duty::{duty_open, find_duty};
+use duty::find_duty;
 use lease::ttl;
 use notice::changed;
 use org::{add_member, below, cancel_bu};
-use root::{refuse_overruled, same_prompt};
+use root::{freed, refuse_overruled, same_prompt};
 use seat::{pending, rebind};
 use title::{holds_liaison_title, pick_title, retitle, staff_seat};
 

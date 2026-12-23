@@ -130,8 +130,8 @@ If a registered Schedule cannot be read, close is refused; unit cancellation
 remains available. A successful close returns active members to the parent unit,
 preserves their superior relationships and grants, and connects the former head
 to the parent head. Those same seat IDs can then be used in another `bu form`.
-A repeated close can recover seats left in an old closed unit; cancelled units
-remain cancelled.
+A repeated close can recover seats left in an old closed unit, except the seat
+of someone who has been seated again since; cancelled units remain cancelled.
 
 Personnel movement does not rewrite a duty's original unit. Its original holds,
 cancellation ancestry, source and issuer remain meaningful. Transfer operational

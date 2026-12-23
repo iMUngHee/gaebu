@@ -606,7 +606,7 @@ fn member_op(
     f: impl FnOnce(&mut State, u64, &Actor) -> Result<Outcome>,
 ) -> Result<()> {
     let caller = mutating_caller(pager)?;
-    print_outcome(json, &command::member(store, pager, &caller, f)?);
+    command::member(store, pager, &caller, f, |done| print_outcome(json, done))?;
     Ok(())
 }
 
@@ -620,8 +620,9 @@ fn root_op(
     f: impl FnOnce(&mut State, u64, &crate::model::Evidence) -> Result<Outcome>,
 ) -> Result<()> {
     let caller = mutating_caller(pager)?;
-    let done = command::root(store, pager, &caller, quote, explicit, f)?;
-    print_outcome(json, &done);
+    command::root(store, pager, &caller, quote, explicit, f, |done| {
+        print_outcome(json, done)
+    })?;
     Ok(())
 }
 
@@ -714,6 +715,7 @@ fn dispatch(cmd: Cmd, json: bool, pager: &dyn Pager) -> Result<()> {
             let store = open_store()?;
             let stdin = std::io::stdin();
             let mut lock = stdin.lock();
+            #[expect(clippy::disallowed_methods, reason = "MCP answers on stdout")]
             let mut stdout = std::io::stdout();
             crate::mcp::serve(&mut lock, &mut stdout, &store, pager)
                 .map_err(|e| Error::new(Reason::InvalidArgument, e.to_string()))
@@ -870,8 +872,7 @@ fn dispatch(cmd: Cmd, json: bool, pager: &dyn Pager) -> Result<()> {
             let store = open_store()?;
             match evidence {
                 Some(q) => root_op(&store, pager, json, &q, explicit, |st, now, ev| {
-                    let m = resolve_member(st, None, &member)?;
-                    ops::root_rebind(st, now, ev, &m, &alias)
+                    ops::root_rebind(st, now, ev, &member, &alias)
                 }),
                 None => member_op(&store, pager, json, |st, now, actor| {
                     let team = team_of(st, actor);
@@ -1005,49 +1006,49 @@ fn dispatch(cmd: Cmd, json: bool, pager: &dyn Pager) -> Result<()> {
         Cmd::Compact { heal } => {
             let store = open_store()?;
             let caller = mutating_caller(pager)?;
-            let result = command::change(&store, pager, || {
-                crate::schedule::compact(&store, &caller, heal)
-            })?;
-            if json {
-                print_json(&result);
-            } else {
-                println!(
-                    "archived duties: {}, escalations: {}, records: {}",
-                    result["duties"], result["escalations"], result["records"]
-                );
-                if let Some(expired) = result.get("expired") {
-                    println!("expired history: {expired}");
-                }
-                for field in [
-                    "healed",
-                    "heal_deferred",
-                    "hole_remaining",
-                    "purged",
-                    "purge_deferred",
-                ] {
-                    if let Some(value) = result.get(field) {
-                        println!("{field}: {value}");
+            let compact = || crate::schedule::compact(&store, &caller, heal);
+            command::change(&store, pager, compact, |result| {
+                if json {
+                    print_json(result);
+                } else {
+                    println!(
+                        "archived duties: {}, escalations: {}, records: {}",
+                        result["duties"], result["escalations"], result["records"]
+                    );
+                    if let Some(expired) = result.get("expired") {
+                        println!("expired history: {expired}");
+                    }
+                    for field in [
+                        "healed",
+                        "heal_deferred",
+                        "hole_remaining",
+                        "purged",
+                        "purge_deferred",
+                    ] {
+                        if let Some(value) = result.get(field) {
+                            println!("{field}: {value}");
+                        }
+                    }
+                    if let Some(retained) = result.get("retained_bytes") {
+                        println!(
+                            "retained bytes: {retained} (limit per team/stream: {})",
+                            result["limit_bytes"]
+                        );
+                    }
+                    if let Some(deferred) = result.get("expiry_deferred") {
+                        println!("expiry deferred: {deferred}");
+                    }
+                    if let Some(skipped) = result.get("skipped") {
+                        println!("skipped damaged archives of other teams: {skipped}");
+                    }
+                    if result["over_limit"]
+                        .as_array()
+                        .is_some_and(|entries| !entries.is_empty())
+                    {
+                        println!("archives still over limit: {}", result["over_limit"]);
                     }
                 }
-                if let Some(retained) = result.get("retained_bytes") {
-                    println!(
-                        "retained bytes: {retained} (limit per team/stream: {})",
-                        result["limit_bytes"]
-                    );
-                }
-                if let Some(deferred) = result.get("expiry_deferred") {
-                    println!("expiry deferred: {deferred}");
-                }
-                if let Some(skipped) = result.get("skipped") {
-                    println!("skipped damaged archives of other teams: {skipped}");
-                }
-                if result["over_limit"]
-                    .as_array()
-                    .is_some_and(|entries| !entries.is_empty())
-                {
-                    println!("archives still over limit: {}", result["over_limit"]);
-                }
-            }
+            })?;
             Ok(())
         }
         Cmd::Duty(DutyCmd::Show { duty, session }) => {

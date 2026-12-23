@@ -360,6 +360,14 @@ pub enum DutyStatus {
 }
 
 impl DutyStatus {
+    /// Work is still owed: neither finished, declined, cancelled nor handed off.
+    pub fn is_open(self) -> bool {
+        matches!(
+            self,
+            DutyStatus::Proposed | DutyStatus::Accepted | DutyStatus::Blocked
+        )
+    }
+
     /// The status as it is stored and as text output names it.
     pub fn word(self) -> &'static str {
         match self {

@@ -397,6 +397,25 @@ fn delegated_schedule_nested_team_hold_and_review_work_through_cli() {
         "a sibling manager cannot command the task master's worker"
     );
     pager.as_session("master-session");
+    let by_position = r#"["i","o",["src/**"],"r",[],"d",null,null,null]"#;
+    assert_eq!(
+        gaebu(
+            &pager,
+            &[
+                "schedule",
+                "dispatch",
+                &item,
+                "--key",
+                "core",
+                "--to",
+                "worker",
+                "--spec",
+                by_position
+            ]
+        ),
+        1,
+        "a brief is an object with named fields"
+    );
     assert_eq!(
         gaebu(
             &pager,

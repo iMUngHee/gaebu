@@ -358,10 +358,7 @@ impl<'a> Scan<'a> {
             .values()
             .filter(|duty| {
                 duty.team == team
-                    && matches!(
-                        duty.status,
-                        DutyStatus::Proposed | DutyStatus::Accepted | DutyStatus::Blocked
-                    )
+                    && duty.status.is_open()
                     && !authz::bu_cancelled(self.st, &duty.bu)
             })
             .collect();
@@ -507,10 +504,7 @@ impl<'a> Scan<'a> {
     fn has_open_duty(&self, member: &str) -> bool {
         self.st.duties.values().any(|duty| {
             duty.assignee == member
-                && matches!(
-                    duty.status,
-                    DutyStatus::Proposed | DutyStatus::Accepted | DutyStatus::Blocked
-                )
+                && duty.status.is_open()
                 && !authz::bu_cancelled(self.st, &duty.bu)
         })
     }

@@ -818,6 +818,8 @@ fn mcp_mutation_refuses_when_refresh_fails() {
     let error: Value =
         serde_json::from_str(reply["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(error["reason"], "busy");
+    let message = error["message"].as_str().unwrap();
+    assert!(message.starts_with("binding refresh failed: "), "{message}");
     assert!(f.store.read().unwrap().records.is_empty());
 }
 

@@ -5,7 +5,7 @@ use crate::schedule::{
     self, ArchiveHead, AttemptState, Item, ItemStage, ItemState, Schedule, archive, in_order,
     item_state, read_document,
 };
-use crate::{Error, Reason, Result, authz, ops, stage::binding_word, store::Store};
+use crate::{Error, Reason, Result, authz, ops, stage::presence, store::Store};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -90,7 +90,7 @@ fn view_mode(store: &Store, st: &State, team: &str, all: bool) -> Result<Value> 
         let manager=manager_id.and_then(|id|st.members.get(id)).map(|m| {
         let state=if m.status!=MemberStatus::Active || authz::bu_cancelled(st,&m.bu)
             || !authz::effective_grants(st,&m.id).iter().any(|g|g.verbs.contains(&Verb::Assign)&&!g.scope.is_empty()) {"unknown"}
-            else {binding_word(m, now_ms(), m.binding.session_id.as_deref().and_then(|id|store.last_seen(id)))};
+            else {presence(m, now_ms(), m.binding.session_id.as_deref().and_then(|id|store.last_seen(id))).word()};
         let evidence = match ops::manager_evidence(st, team) {
             Some(Strength::Explicit) => "explicit",
             Some(Strength::Inferred) => "inferred",
@@ -98,7 +98,7 @@ fn view_mode(store: &Store, st: &State, team: &str, all: bool) -> Result<Value> 
         };
         json!({"member":m.id,"alias":m.binding.alias,"mode":if reg.manager.is_some(){"delegated"}else{"commander"},"state":state,"evidence":evidence})
     });
-        let mut items: Vec<(ItemStage, Value)> = in_order(schedule)
+        let mut items: Vec<(ItemState, Value)> = in_order(schedule)
             .into_iter()
             .map(|item| staged_view(store, st, team, schedule, item, false))
             .collect();
@@ -106,8 +106,8 @@ fn view_mode(store: &Store, st: &State, team: &str, all: bool) -> Result<Value> 
             .iter()
             .map(|stage| (stage.word(), 0))
             .collect();
-        for (stage, _) in &items {
-            *counts.entry(stage.word()).or_default() += 1;
+        for (state, _) in &items {
+            *counts.entry(state.stage.word()).or_default() += 1;
         }
         counts.insert("queued", counts["unassigned"] + counts["dependency_wait"]);
         counts.insert("total", items.len());
@@ -134,23 +134,16 @@ fn view_mode(store: &Store, st: &State, team: &str, all: bool) -> Result<Value> 
                 items.push(staged_view(store, st, team, schedule, &item, true));
             }
         } else {
-            items.retain(|(stage, item)| match stage {
+            // A cancelled item stays while its duties still need cleanup.
+            items.retain(|(state, _)| match state.stage {
                 ItemStage::Complete => false,
-                // A cancelled item stays while its duties still need cleanup.
-                ItemStage::Cancelled => item["dispatches"].as_array().is_some_and(|dispatches| {
-                    dispatches.iter().any(|dispatch| {
-                        matches!(
-                            dispatch["status"].as_str(),
-                            Some("proposed" | "accepted" | "blocked")
-                        )
-                    })
-                }),
+                ItemStage::Cancelled => state.has_open_duty(),
                 _ => true,
             });
         }
         let next_action = ItemStage::JUDGED_FIRST
             .into_iter()
-            .find(|first| items.iter().any(|(stage, _)| stage == first))
+            .find(|first| items.iter().any(|(state, _)| state.stage == *first))
             .map_or("지금 필요한 일정 판단이 없습니다", next_step);
         let items: Vec<Value> = items.into_iter().map(|(_, item)| item).collect();
         Ok(
@@ -170,12 +163,10 @@ fn staged_view(
     schedule: &Schedule,
     item: &Item,
     archived: bool,
-) -> (ItemStage, Value) {
+) -> (ItemState, Value) {
     let state = item_state(store, st, team, schedule, item);
-    (
-        state.stage,
-        item_view(st, team, item, &state, false, archived),
-    )
+    let view = item_view(st, team, item, &state, false, archived);
+    (state, view)
 }
 
 fn item_view(

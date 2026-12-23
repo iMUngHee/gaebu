@@ -209,14 +209,15 @@ fn call(
         return read(name, args, store, &caller);
     }
     if name.starts_with("schedule_") {
-        return command::change(store, pager, || schedule::call(store, &caller, name, args));
+        let op = || schedule::call(store, &caller, name, args);
+        return command::change(store, pager, op, |_| {});
     }
     if name == "compact" {
-        return command::change(store, pager, || {
-            crate::schedule::compact(store, &caller, args["heal"].as_bool().unwrap_or(false))
-        });
+        let heal = args["heal"].as_bool().unwrap_or(false);
+        let op = || crate::schedule::compact(store, &caller, heal);
+        return command::change(store, pager, op, |_| {});
     }
-    let outcome = command::member(store, pager, &caller, |st, now, actor| match name {
+    let op = |st: &mut model::State, now, actor: &model::Actor| match name {
         "bu_form" => {
             let spec = serde_json::from_value(args["spec"].clone())
                 .map_err(|e| Error::new(Reason::InvalidArgument, e.to_string()))?;
@@ -295,7 +296,8 @@ fn call(
             ops::record_add(st, now, actor, kind, &refs, required(args, "text")?)
         }
         _ => Err(Error::new(Reason::InvalidArgument, "unknown tool")),
-    })?;
+    };
+    let outcome = command::member(store, pager, &caller, op, |_| {})?;
     Ok(json!(outcome))
 }
 

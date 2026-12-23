@@ -67,7 +67,9 @@ unique among the team's active members.
     with `conflict` when that session already holds another live seat: one
     that is not dismissed and whose bu and team are not cancelled or closed.
   - `vacant`: the session was observed gone, the alias moved, or the seat was
-    rebound.
+    rebound. Only a Claude session is observed gone: many Codex sessions share
+    one process, so its end proves nothing about one of them. A Codex seat
+    whose session is over stays bound until it is rebound or dismissed.
   - "quiet" is not stored. A card shows it when a bound session has gone
     unseen by the hook for 2 hours or more.
 - **Grant**: `grantor` (none for the root grant from the user), `grantee`,
@@ -90,6 +92,12 @@ unique among the team's active members.
   refused with `no_user_evidence` when they are older than the hold they would
   lift, or than a later release, rebind, dismissal or team cancellation of the
   same target, and when they already released a target that is held again.
+  Words that name an alias mean whoever held it when they were said. They are
+  refused when a later directive took the alias from its seat, and, if they
+  name a seated member, when a commander moved it to another alias since. Each
+  time an alias leaves its seat is kept in `root_actions` under a `freed` key;
+  a commander's own rebind has no evidence there. A dismissal is refused
+  whenever its alias went to the seat after the words.
   Repeating a directive whose seat has since ended or moved, or with other
   arguments, is refused with `conflict`. A Schedule item keeps no trace of a
   release, so a late retry can hold an item again but cannot lift a newer
@@ -530,6 +538,6 @@ counts. `gaebu repair` remains the explicit recovery path.
 | Lifting a hold on a question, a new clue or automated feedback | None of these is the person deciding to resume. |
 | An unverified `source` | A quote that matches no prompt recorded in the issuer's own session is refused, not stored as provenance. |
 | Notices for progress | Accepting, unblocking and other changes nobody must act on wait for the next card; interrupting for them spends attention for nothing. |
-| Root directives over MCP | MCP callers cannot show the person's current prompt; holds, appointments and dismissals stay on the CLI path the hook records. |
+| Root directives over MCP | Holds, appointments and dismissals stay in the command line, where the person sees the command and the words it quotes. `schedule_adopt` with `path` is the one tool that takes quoted words; it checks them the same way. |
 | Blocking inferred directives | "가절월 줄게" is a valid way to appoint; `strength` records how direct the words were instead of refusing them. |
-| A countdown on the card | It would change the card hash every minute and re-inject it; `gaebu board` shows expiry. |
+| A countdown on the card | It would change the card hash every minute and re-inject it. |

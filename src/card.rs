@@ -8,7 +8,7 @@ use crate::model::{
     BuStatus, Duty, DutyStatus, EscalationStatus, Member, MemberStatus, Ms, State, Strength,
     TeamStatus,
 };
-use crate::stage::{Stage, binding_word, stage};
+use crate::stage::{Stage, presence, stage};
 use crate::titles::display;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -189,7 +189,6 @@ pub fn build(st: &State, member: &str, now: Ms, last_seen: Option<Ms>) -> Option
         .values()
         .filter(|l| l.holder == m.id && l.expires_at > now)
         // No countdown here: the card hash must not change every minute.
-        // `gaebu board` shows expiry.
         .map(|l| format!("{} {:?}", l.key, l.mode).to_lowercase())
         .collect();
 
@@ -242,7 +241,7 @@ pub fn build(st: &State, member: &str, now: Ms, last_seen: Option<Ms>) -> Option
         title: m.title.clone(),
         team: team.name.clone(),
         bu: bu.name.clone(),
-        binding: binding_word(m, now, last_seen).into(),
+        binding: presence(m, now, last_seen).word().into(),
         chain,
         superior,
         duties,

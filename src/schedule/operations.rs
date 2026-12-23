@@ -301,10 +301,7 @@ pub(super) fn ensure_ready(schedule: &Schedule, item: &Item) -> Result<()> {
 }
 
 fn terminated(st: &State, duty: &Duty, dispatch: &Dispatch) -> Result<()> {
-    if matches!(
-        duty.status,
-        DutyStatus::Proposed | DutyStatus::Accepted | DutyStatus::Blocked
-    ) {
+    if duty.status.is_open() {
         return Err(conflict("worker attempt is still live"));
     }
     for lease in st

@@ -55,14 +55,11 @@ pub fn run_stdio(tool: Tool, store: &Store, pager: &dyn Pager) {
             }
         }
     }
-    run_budget(
-        tool,
-        &mut raw.as_slice(),
-        &mut std::io::stdout(),
-        store,
-        pager,
-        || Duration::from_secs(4).saturating_sub(started.elapsed()),
-    );
+    #[expect(clippy::disallowed_methods, reason = "the host reads the card there")]
+    let mut stdout = std::io::stdout();
+    run_budget(tool, &mut raw.as_slice(), &mut stdout, store, pager, || {
+        Duration::from_secs(4).saturating_sub(started.elapsed())
+    });
 }
 
 /// A complete JSON session id can still be recovered when the event's

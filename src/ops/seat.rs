@@ -144,7 +144,7 @@ pub fn member_rebind(
     authz::require(st, &a.id, Verb::Reassign, &[])?;
     let m = find_member(st, member)?.clone();
     below(st, &a, &m)?;
-    rebind(st, now, &a.id, &m.id, new_alias)?;
+    rebind(st, now, &a.id, &m.id, new_alias, None)?;
     Ok(out("rebind pending", vec![m.id]))
 }
 
@@ -167,6 +167,7 @@ pub(super) fn rebind(
     author: &str,
     member: &str,
     alias: &str,
+    ev: Option<&Evidence>,
 ) -> Result<()> {
     if authz::alias_holder(st, alias).is_some_and(|m| m.id != member) {
         return refuse(Reason::Conflict, "alias already assigned");
@@ -178,6 +179,10 @@ pub(super) fn rebind(
     let left = st.members[member].binding.alias.clone();
     st.outbox
         .retain(|n| !(n.to_member == member && n.target == left));
+    if left != alias {
+        let team = st.members[member].team.clone();
+        freed(st, now, ev, &left, &team);
+    }
     st.members.get_mut(member).unwrap().binding = pending(alias, now);
     changed(
         st,

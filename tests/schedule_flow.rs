@@ -1165,6 +1165,67 @@ fn schedule_dispatch_child() {
 }
 
 #[test]
+fn manager_words_mean_whoever_held_the_alias_then() {
+    /// Seats the manager on words said before `then` changed the seats.
+    fn after(alias: &str, then: impl FnOnce(&mut State, &Actor) -> Result<()>) -> Result<Value> {
+        let f = Fixture::new();
+        let words = "let them run the Schedule";
+        f.says(words);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let st = f.store.read_current().unwrap();
+        let boss = Actor {
+            member: authz::member_for_session(&st, &f.root.session_id)
+                .unwrap()
+                .id
+                .clone(),
+            session_id: f.root.session_id.clone(),
+        };
+        f.store
+            .transact(CLI_DEADLINE, |st| {
+                then(st, &boss)?;
+                ops::confirm_binding(st, now_ms(), "new-session", Tool::Codex, alias)
+            })
+            .unwrap();
+        let scope = ["src/**".to_owned()];
+        schedule::set_manager(&f.store, &f.root, alias, &scope, words, false)
+    }
+    let newer = || Evidence {
+        session_id: "another-session".into(),
+        prompt_seq: 1,
+        sha256: evidence::sha256_hex("replace manager"),
+        attest: Attest::HookFiltered,
+        quote: "replace manager".into(),
+        at: now_ms(),
+        strength: Strength::Explicit,
+    };
+
+    // The commander gave the alias to another seat.
+    let swapped = after("manager", |st, boss| {
+        ops::member_rebind(st, now_ms(), boss, "manager", "away")?;
+        ops::member_rebind(st, now_ms(), boss, "worker", "manager").map(drop)
+    });
+    assert_eq!(swapped.unwrap_err().reason, Reason::NoUserEvidence);
+    // The human replaced the member in another session.
+    let replaced = after("manager", |st, _| {
+        let words = newer();
+        ops::root_dismiss(st, words.at, &words, "manager")?;
+        let alias = ["manager".to_owned()];
+        let boss = authz::member_for_session(st, "root-session").unwrap();
+        let boss = boss.binding.alias.clone();
+        ops::root_assign(st, words.at, &words, &alias, &boss).map(drop)
+    });
+    assert_eq!(replaced.unwrap_err().reason, Reason::NoUserEvidence);
+
+    // The same member came back in a new session, or under an unused alias.
+    for alias in ["manager", "fresh"] {
+        after(alias, |st, boss| {
+            ops::member_rebind(st, now_ms(), boss, "manager", alias).map(drop)
+        })
+        .unwrap();
+    }
+}
+
+#[test]
 fn manager_requires_evidence() {
     let f = Fixture::new();
     let seat = |words: &str| {

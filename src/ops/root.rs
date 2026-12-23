@@ -80,6 +80,7 @@ pub fn root_appoint(
             if team.is_some_and(|n| n != st.teams[&tid].name) {
                 return refuse(Reason::Conflict, "alias already commands another team");
             }
+            refuse_moved(st, ev, alias, Names::Holder)?;
             let Some(gid) = st
                 .grants
                 .values()
@@ -122,8 +123,7 @@ pub fn root_appoint(
     if alias.trim().is_empty() || authz::alias_holder(st, alias).is_some() {
         return refuse(Reason::Conflict, "alias already assigned or empty");
     }
-    refuse_overruled(st, ev, "dismiss", alias)?;
-    refuse_cancelled_since(st, ev, alias)?;
+    refuse_moved(st, ev, alias, Names::Free)?;
     let name = team.unwrap_or(alias);
     if st.teams.values().any(|t| t.name == name) {
         return refuse(Reason::Conflict, "team name already exists");
@@ -214,15 +214,17 @@ pub fn root_assign(
     {
         return refuse(Reason::NoGrant, "target is not an active commander");
     }
+    refuse_moved(st, ev, to_alias, Names::Holder)?;
     let mut ids = Vec::new();
     for alias in aliases {
         let key = root_key(ev, "assign", alias);
         let holder = authz::alias_holder(st, alias);
-        if st.root_actions.contains_key(&key)
-            && let Some(seat) = holder.filter(|m| m.team == commander.team)
+        // A repeat reports the seat these words made, so it can still bind a
+        // caller's own pending seat. That seat got its alias with the directive.
+        if let Some(done) = st.root_actions.get(&key)
+            && let Some(seat) =
+                holder.filter(|m| m.team == commander.team && m.binding.designated_at == done.at)
         {
-            // Report the seat holding this alias, so a repeat can still bind
-            // a caller's own pending seat.
             ids.push(seat.id.clone());
             continue;
         }
@@ -244,8 +246,7 @@ pub fn root_assign(
                 ),
             );
         }
-        refuse_overruled(st, ev, "dismiss", alias)?;
-        refuse_cancelled_since(st, ev, to_alias)?;
+        refuse_moved(st, ev, alias, Names::Free)?;
         let id = add_member(
             st,
             now,
@@ -270,7 +271,7 @@ pub fn root_assign(
 }
 
 /// Dismiss the member held by `alias`; revokes everything delegated below it.
-/// The evidence prompt must be newer than the member's appointment.
+/// The evidence prompt must be newer than the seat's hold on that alias.
 pub fn root_dismiss(st: &mut State, now: Ms, ev: &Evidence, alias: &str) -> Result<Outcome> {
     require_root_evidence(st, ev)?;
     let key = root_key(ev, "dismiss", alias);
@@ -278,7 +279,8 @@ pub fn root_dismiss(st: &mut State, now: Ms, ev: &Evidence, alias: &str) -> Resu
         return Ok(out("already dismissed", vec![]));
     }
     let m = alias_member(st, alias)?.clone();
-    newer(ev, m.created_at)?;
+    // The words named whoever held the alias when they were said.
+    newer(ev, m.binding.designated_at)?;
     st.members.get_mut(&m.id).unwrap().status = MemberStatus::Dismissed;
     let affected: Vec<_> = st
         .members
@@ -290,7 +292,7 @@ pub fn root_dismiss(st: &mut State, now: Ms, ev: &Evidence, alias: &str) -> Resu
     for d in st
         .duties
         .values_mut()
-        .filter(|d| affected.contains(&d.assignee) && duty_open(d.status))
+        .filter(|d| affected.contains(&d.assignee) && d.status.is_open())
     {
         d.status = DutyStatus::Cancelled;
         d.wait = None;
@@ -298,6 +300,7 @@ pub fn root_dismiss(st: &mut State, now: Ms, ev: &Evidence, alias: &str) -> Resu
         d.updated_at = now;
     }
     root_done(st, now, ev, key, &m.team);
+    freed(st, now, Some(ev), alias, &m.team);
     let author = authz::member_for_session(st, &ev.session_id)
         .filter(|actor| actor.team == m.team)
         .map(|actor| actor.id.clone())
@@ -336,6 +339,15 @@ pub fn root_cancel_team(st: &mut State, now: Ms, ev: &Evidence, team: &str) -> R
         .max()
         .unwrap_or(t.created_at);
     newer(ev, latest)?;
+    let aliases: Vec<_> = st
+        .members
+        .values()
+        .filter(|m| m.team == t.id && authz::live_seat(st, m))
+        .map(|m| m.binding.alias.clone())
+        .collect();
+    for alias in aliases {
+        freed(st, now, Some(ev), &alias, &t.id);
+    }
     let team = st.teams.get_mut(&t.id).unwrap();
     team.status = TeamStatus::Cancelled;
     team.cancelled_at = Some(now);
@@ -356,7 +368,8 @@ pub fn root_cancel_team(st: &mut State, now: Ms, ev: &Evidence, team: &str) -> R
     Ok(out("team cancelled", vec![t.id]))
 }
 
-/// Re-point a member at a new alias (pending until that session's hook confirms).
+/// Re-point a member, named as the human named it, at a new alias (pending until
+/// that session's hook confirms).
 pub fn root_rebind(
     st: &mut State,
     now: Ms,
@@ -365,7 +378,8 @@ pub fn root_rebind(
     new_alias: &str,
 ) -> Result<Outcome> {
     require_root_evidence(st, ev)?;
-    let m = find_member(st, member)?.clone();
+    let id = authz::resolve_member(st, None, member)?;
+    let m = st.members[&id].clone();
     let key = root_key(ev, "rebind", &m.id);
     if st.root_actions.contains_key(&key) {
         if m.binding.alias != new_alias {
@@ -381,11 +395,15 @@ pub fn root_rebind(
     }
     refuse_overruled(st, ev, "rebind", &m.id)?;
     newer(ev, m.created_at)?;
+    if m.binding.alias == member {
+        refuse_moved(st, ev, member, Names::Holder)?;
+    }
+    refuse_moved(st, ev, new_alias, Names::Free)?;
     let author = authz::member_for_session(st, &ev.session_id)
         .filter(|actor| actor.team == m.team)
         .map(|actor| actor.id.clone())
         .unwrap_or_else(|| st.teams[&m.team].commander.clone());
-    rebind(st, now, &author, &m.id, new_alias)?;
+    rebind(st, now, &author, &m.id, new_alias, Some(ev))?;
     root_done(st, now, ev, key, &m.team);
     Ok(out("rebound; awaiting target hook", vec![m.id]))
 }
@@ -415,22 +433,57 @@ pub(super) fn refuse_overruled(
     if overruled {
         return refuse(
             Reason::NoUserEvidence,
-            format!("the human ordered {action} of {target} after these words; ask again"),
+            format!("the human said something newer about {target} ({action}); ask again"),
         );
     }
     Ok(())
 }
 
-/// Refuse words older than the cancellation of a team `alias` commanded.
-fn refuse_cancelled_since(st: &State, ev: &Evidence, alias: &str) -> Result<()> {
-    for team in st.teams.values().filter(|team| {
-        st.members
-            .get(&team.commander)
-            .is_some_and(|m| m.binding.alias == alias)
-    }) {
-        refuse_overruled(st, ev, "cancel-team", &team.id)?;
+/// What the words want of the alias they name.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Names {
+    /// The seat that holds it.
+    Holder,
+    /// A free alias to seat.
+    Free,
+}
+
+/// Refuse words said before the alias they name left its seat: whoever holds it
+/// now is not whom they meant. A commander may free an alias on the way to
+/// seating it as the same words asked, so that alone refuses only a holder.
+pub(crate) fn refuse_moved(st: &State, ev: &Evidence, alias: &str, names: Names) -> Result<()> {
+    let suffix = format!(":freed:{alias}");
+    let moved = st.root_actions.iter().any(|(key, freed)| {
+        key.ends_with(&suffix)
+            && match &freed.evidence {
+                Some(newer) => newer.at > ev.at,
+                None => names == Names::Holder && freed.at > ev.at,
+            }
+    });
+    if moved {
+        return refuse(
+            Reason::NoUserEvidence,
+            format!("{alias} left its seat after these words; ask again"),
+        );
     }
     Ok(())
+}
+
+/// Record that `alias` left its seat, by the human's words or by a commander's
+/// own decision.
+pub(super) fn freed(st: &mut State, now: Ms, ev: Option<&Evidence>, alias: &str, team: &str) {
+    let by = ev.map_or_else(
+        || format!("{team}:{now}"),
+        |ev| format!("{}:{}", ev.session_id, ev.prompt_seq),
+    );
+    let action = RootAction {
+        team: team.into(),
+        rev: st.rev.saturating_add(1),
+        at: now,
+        evidence: ev.cloned(),
+    };
+    st.root_actions
+        .insert(format!("{by}:freed:{alias}"), action);
 }
 
 pub(crate) fn root_key(ev: &Evidence, action: &str, target: &str) -> String {

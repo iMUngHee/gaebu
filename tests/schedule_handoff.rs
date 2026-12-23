@@ -801,13 +801,19 @@ fn handoff_records_the_adopter_and_notifies_the_source() {
     f.offer(1);
     gaebu::outbox::flush(&f.store, &QuietPager);
     let pager = NoticePager(std::cell::RefCell::new(vec![]));
-    gaebu::command::change(&f.store, &pager, || {
+    let adopt = || {
         gaebu::mcp::schedule::call(
             &f.store,
             &f.teams[1].root,
             "schedule_adopt",
             &json!({"team":f.teams[0].id}),
         )
+    };
+    gaebu::command::change(&f.store, &pager, adopt, |_| {
+        assert!(
+            pager.0.borrow().is_empty(),
+            "the result is reported before a slow pager can hide it"
+        );
     })
     .unwrap();
     let mut targets = pager.0.into_inner();

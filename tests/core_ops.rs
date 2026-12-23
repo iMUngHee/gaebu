@@ -3576,6 +3576,178 @@ fn words_older_than_a_newer_directive_on_the_same_target_are_refused() {
 }
 
 #[test]
+fn words_naming_an_alias_do_not_reach_the_seat_that_took_it_since() {
+    let refused = |r: Result<ops::Outcome, gaebu::Error>, reason: Reason| {
+        assert_eq!(r.unwrap_err().reason, reason);
+    };
+    let mut s = State::default();
+    ops::root_appoint(&mut s, 10, &ev(10), "boss", None, "p", None).unwrap();
+    ops::root_appoint(&mut s, 11, &ev(11), "chief", None, "p", None).unwrap();
+    let names = ["hand".to_string(), "foot".to_string()];
+    let seats = ops::root_assign(&mut s, 12, &ev(12), &names, "boss")
+        .unwrap()
+        .ids;
+    // Words said at 20 whose commands never committed.
+    let late = hev("another-session", 20);
+    ops::root_rebind(&mut s, 30, &ev(30), &seats[0], "away").unwrap();
+    ops::root_rebind(&mut s, 31, &ev(31), &seats[1], "hand").unwrap();
+    refused(
+        ops::root_dismiss(&mut s, 32, &late, "hand"),
+        Reason::NoUserEvidence,
+    );
+    assert_eq!(s.members[&seats[1]].status, MemberStatus::Active);
+
+    let commander = |s: &State, alias: &str| authz::alias_holder(s, alias).unwrap().id.clone();
+    let (boss, chief) = (commander(&s, "boss"), commander(&s, "chief"));
+    ops::root_rebind(&mut s, 40, &ev(40), &boss, "left").unwrap();
+    ops::root_rebind(&mut s, 41, &ev(41), &chief, "boss").unwrap();
+    let extra = ["extra".to_string()];
+    refused(
+        ops::root_assign(&mut s, 42, &late, &extra, "boss"),
+        Reason::NoUserEvidence,
+    );
+    ops::root_assign(&mut s, 50, &ev(50), &extra, "boss").unwrap();
+}
+
+#[test]
+fn late_rebind_does_not_move_the_seat_that_took_the_alias_since() {
+    let mut s = State::default();
+    ops::root_appoint(&mut s, 10, &ev(10), "boss", None, "p", None).unwrap();
+    ops::confirm_binding(&mut s, 10, "boss-session", Tool::Codex, "boss").unwrap();
+    let names = ["hand".to_string(), "foot".to_string()];
+    let seats = ops::root_assign(&mut s, 11, &ev(11), &names, "boss")
+        .unwrap()
+        .ids;
+    let late = hev("another-session", 20);
+    let boss = Actor {
+        member: authz::alias_holder(&s, "boss").unwrap().id.clone(),
+        session_id: "boss-session".into(),
+    };
+    ops::member_rebind(&mut s, 30, &boss, &seats[0], "away").unwrap();
+    ops::member_rebind(&mut s, 31, &boss, &seats[1], "hand").unwrap();
+    let error = ops::root_rebind(&mut s, 32, &late, "hand", "next").unwrap_err();
+    assert_eq!(error.reason, Reason::NoUserEvidence);
+    assert_eq!(s.members[&seats[1]].binding.alias, "hand");
+    // An id names the same seat whatever its alias is.
+    ops::root_rebind(&mut s, 33, &late, &seats[0], "next").unwrap();
+
+    // Nor onto an alias that only became free later.
+    ops::root_rebind(&mut s, 40, &ev(40), &seats[1], "gone").unwrap();
+    let boss = &boss.member;
+    let error = ops::root_rebind(&mut s, 41, &late, boss, "hand").unwrap_err();
+    assert_eq!(error.reason, Reason::NoUserEvidence);
+    ops::root_rebind(&mut s, 50, &ev(50), boss, "hand").unwrap();
+}
+
+#[test]
+fn late_words_do_not_seat_an_alias_that_changed_hands_since() {
+    let refused = |r: Result<ops::Outcome, gaebu::Error>| {
+        assert_eq!(r.unwrap_err().reason, Reason::NoUserEvidence);
+    };
+    let late = hev("another-session", 20);
+    let hand = ["hand".to_string()];
+    let extra = ["extra".to_string()];
+    let mut s = State::default();
+    let boss = ops::root_appoint(&mut s, 10, &ev(10), "boss", None, "p", None)
+        .unwrap()
+        .ids[0]
+        .clone();
+    let seat = ops::root_assign(&mut s, 11, &ev(11), &hand, "boss")
+        .unwrap()
+        .ids[0]
+        .clone();
+    ops::root_rebind(&mut s, 30, &ev(30), &seat, "moved").unwrap();
+    refused(ops::root_assign(&mut s, 31, &late, &hand, "boss"));
+
+    ops::root_rebind(&mut s, 40, &ev(40), &boss, "left").unwrap();
+    ops::root_cancel_team(&mut s, 41, &ev(41), "boss").unwrap();
+    refused(ops::root_appoint(
+        &mut s,
+        42,
+        &late,
+        "boss",
+        Some("two"),
+        "p",
+        None,
+    ));
+
+    ops::root_appoint(&mut s, 60, &ev(60), "boss", Some("two"), "p", None).unwrap();
+    refused(ops::root_assign(&mut s, 61, &late, &extra, "boss"));
+    // One prompt may appoint a commander and seat people below it.
+    ops::root_assign(&mut s, 62, &ev(60), &extra, "boss").unwrap();
+}
+
+#[test]
+fn late_words_do_not_reuse_an_alias_a_cancelled_team_gave_up() {
+    let refused = |r: Result<ops::Outcome, gaebu::Error>| {
+        assert_eq!(r.unwrap_err().reason, Reason::NoUserEvidence);
+    };
+    let mut s = State::default();
+    ops::root_appoint(&mut s, 10, &ev(10), "boss", None, "p", None).unwrap();
+    ops::root_appoint(&mut s, 11, &ev(11), "chief", None, "p", None).unwrap();
+    let hand = ["hand".to_string()];
+    ops::root_assign(&mut s, 12, &ev(12), &hand, "boss").unwrap();
+    let late = hev("another-session", 20);
+    ops::root_cancel_team(&mut s, 30, &ev(30), "boss").unwrap();
+    refused(ops::root_assign(&mut s, 31, &late, &hand, "chief"));
+    let boss = ["boss".to_string()];
+    refused(ops::root_assign(&mut s, 31, &late, &boss, "chief"));
+    refused(ops::root_rebind(&mut s, 31, &late, "chief", "boss"));
+    refused(ops::root_appoint(
+        &mut s, 31, &late, "hand", None, "p", None,
+    ));
+    ops::root_assign(&mut s, 40, &ev(40), &hand, "chief").unwrap();
+}
+
+#[test]
+fn one_prompt_may_appoint_confirm_replace_and_assign() {
+    let mut s = State::default();
+    let explicit = ev(10);
+    let inferred = Evidence {
+        strength: Strength::Inferred,
+        ..ev(10)
+    };
+    let hand = ["hand".to_string()];
+    ops::root_appoint(&mut s, 11, &inferred, "boss", None, "p", None).unwrap();
+    ops::root_appoint(&mut s, 12, &explicit, "boss", None, "p", None).unwrap();
+    ops::root_assign(&mut s, 13, &explicit, &hand, "boss").unwrap();
+
+    let words = ev(20);
+    ops::root_dismiss(&mut s, 21, &words, "hand").unwrap();
+    ops::root_assign(&mut s, 22, &words, &hand, "boss").unwrap();
+    ops::root_cancel_team(&mut s, 31, &ev(30), "boss").unwrap();
+    ops::root_appoint(&mut s, 32, &ev(30), "boss", Some("two"), "p", None).unwrap();
+    ops::root_assign(&mut s, 33, &ev(30), &hand, "boss").unwrap();
+}
+
+#[test]
+fn retried_assign_does_not_report_a_seat_given_later() {
+    let mut s = State::default();
+    ops::root_appoint(&mut s, 10, &ev(10), "boss", None, "p", None).unwrap();
+    let hand = ["hand".to_string()];
+    let words = ev(11);
+    let first = ops::root_assign(&mut s, 11, &words, &hand, "boss").unwrap();
+    let again = ops::root_assign(&mut s, 12, &words, &hand, "boss").unwrap();
+    assert_eq!(again.ids, first.ids);
+    ops::root_dismiss(&mut s, 20, &ev(20), "hand").unwrap();
+    ops::root_assign(&mut s, 30, &ev(30), &hand, "boss").unwrap();
+    let error = ops::root_assign(&mut s, 31, &words, &hand, "boss").unwrap_err();
+    assert_eq!(error.reason, Reason::Conflict);
+
+    // A seat made by the same command that took the alias over is another seat.
+    let mut s = State::default();
+    ops::root_appoint(&mut s, 10, &ev(10), "boss", None, "p", None).unwrap();
+    let both = ["hand".to_string(), "foot".to_string()];
+    let seats = ops::root_assign(&mut s, 11, &words, &both, "boss")
+        .unwrap()
+        .ids;
+    ops::root_rebind(&mut s, 20, &ev(20), &seats[0], "away").unwrap();
+    ops::root_rebind(&mut s, 30, &ev(30), &seats[1], "hand").unwrap();
+    let error = ops::root_assign(&mut s, 31, &words, &hand, "boss").unwrap_err();
+    assert_eq!(error.reason, Reason::Conflict);
+}
+
+#[test]
 fn closing_a_bu_whose_head_was_replaced_reparents_its_workers() {
     let (mut s, a, b, c) = setup();
     let root = s_bu(&a, &s);

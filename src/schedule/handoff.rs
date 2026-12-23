@@ -64,13 +64,11 @@ fn source_holds(st: &State, source: &str, schedule_id: &str) -> Vec<SourceHold> 
                     duty.hold.as_ref().map(|hold| SourceHold {
                         target: duty.id.clone(),
                         until: hold.until.clone(),
-                        cleared: matches!(
-                            duty.status,
-                            DutyStatus::Proposed | DutyStatus::Accepted | DutyStatus::Blocked
-                        ) && duty
-                            .schedule_ref
-                            .as_ref()
-                            .is_some_and(|reference| reference.schedule_id == schedule_id),
+                        cleared: duty.status.is_open()
+                            && duty
+                                .schedule_ref
+                                .as_ref()
+                                .is_some_and(|reference| reference.schedule_id == schedule_id),
                     })
                 }),
         )
@@ -234,10 +232,7 @@ pub fn adopt(store: &Store, caller: &Caller, args: &Adopt) -> Result<Value> {
                         .schedule_ref
                         .as_ref()
                         .is_some_and(|reference| reference.schedule_id == document.schedule.id)
-                    && matches!(
-                        duty.status,
-                        DutyStatus::Proposed | DutyStatus::Accepted | DutyStatus::Blocked
-                    )
+                    && duty.status.is_open()
             }) {
                 duty.version = duty
                     .version

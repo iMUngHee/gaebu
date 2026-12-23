@@ -25,7 +25,7 @@ pub fn root_hold(
     let key = root_key(ev, "hold", target);
     let (team, author) = hold_target(st, ev, target)?;
     if let Some(duty) = st.duties.get(target)
-        && !duty_open(duty.status)
+        && !duty.status.is_open()
     {
         return refuse(
             Reason::Conflict,
@@ -181,7 +181,7 @@ fn held_assignees(st: &State, target: &str) -> Vec<String> {
     let mut out: Vec<String> = st
         .duties
         .values()
-        .filter(|d| duty_open(d.status) && covered(d))
+        .filter(|d| d.status.is_open() && covered(d))
         .map(|d| d.assignee.clone())
         .collect();
     out.sort();

@@ -4,7 +4,7 @@
 use crate::card::{DutyView, duty_view, root_title};
 use crate::model::{EscalationStatus, Member, MemberStatus, Ms, State};
 use crate::schedule_view;
-use crate::stage::{Stage, binding_word};
+use crate::stage::{Stage, presence};
 use crate::store::Store;
 use crate::titles::display;
 use serde::{Deserialize, Serialize};
@@ -114,7 +114,7 @@ pub fn board(
                                 display: display(st, m),
                                 alias: m.binding.alias.clone(),
                                 title: m.title.clone(),
-                                binding: binding_word(m, now, seen_of(m)).into(),
+                                binding: presence(m, now, seen_of(m)).word().into(),
                                 duties,
                                 leases: st
                                     .leases

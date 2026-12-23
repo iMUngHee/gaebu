@@ -16,6 +16,20 @@ use serde_json::Value;
 
 #[derive(Debug, Subcommand)]
 pub enum ScheduleCmd {
+    Show {
+        #[arg(conflicts_with = "all")]
+        item: Option<String>,
+        #[arg(long)]
+        all: bool,
+        #[arg(long)]
+        session: Option<String>,
+    },
+    #[command(flatten)]
+    Change(Change),
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Change {
     /// Offer this team's Schedule to another team or withdraw its offer.
     Offer {
         #[arg(
@@ -55,14 +69,6 @@ pub enum ScheduleCmd {
         /// The user's words name both this action and its target.
         #[arg(long)]
         explicit: bool,
-    },
-    Show {
-        #[arg(conflicts_with = "all")]
-        item: Option<String>,
-        #[arg(long)]
-        all: bool,
-        #[arg(long)]
-        session: Option<String>,
     },
     Archive {
         /// Delete older history to turn a missing-segment hole into an expired prefix.
@@ -165,45 +171,51 @@ pub enum ScheduleCmd {
 }
 
 fn json_arg<T: DeserializeOwned>(flag: &str, text: &str) -> Result<T> {
+    // serde would fill a struct from an array by position.
+    if text.trim_start().starts_with('[') {
+        return Err(Error::new(
+            Reason::InvalidArgument,
+            format!("{flag}: expected a JSON object, not an array"),
+        ));
+    }
     serde_json::from_str(text)
         .map_err(|e| Error::new(Reason::InvalidArgument, format!("{flag}: {e}")))
 }
 
 pub fn run(cmd: ScheduleCmd, json: bool, pager: &dyn Pager) -> Result<()> {
     let store = Store::from_env()?;
-    let result = match cmd {
+    match cmd {
         ScheduleCmd::Show { item, all, session } => {
             let session = match session {
                 Some(session) => session,
                 None => identity::from_pager(pager)?.session_id,
             };
-            schedule_view::for_session(&store, &session, item.as_deref(), all)?
+            let view = schedule_view::for_session(&store, &session, item.as_deref(), all)?;
+            print_result(json, &view);
         }
-        cmd => {
+        ScheduleCmd::Change(cmd) => {
             let caller = mutating_caller(pager)?;
-            command::change(&store, pager, || change(&store, &caller, cmd))?
+            let op = || change(&store, &caller, cmd);
+            command::change(&store, pager, op, |result| print_result(json, result))?;
         }
-    };
-    if json {
-        println!("{result}");
-    } else if let Some(items) = result.get("items").and_then(Value::as_array) {
-        print_items(&result, items);
-    } else {
-        print_json(&result);
     }
     Ok(())
 }
 
-fn change(store: &Store, caller: &identity::Caller, cmd: ScheduleCmd) -> Result<Value> {
+fn print_result(json: bool, result: &Value) {
+    if json {
+        println!("{result}");
+    } else if let Some(items) = result.get("items").and_then(Value::as_array) {
+        print_items(result, items);
+    } else {
+        print_json(result);
+    }
+}
+
+fn change(store: &Store, caller: &identity::Caller, cmd: Change) -> Result<Value> {
     match cmd {
-        ScheduleCmd::Show { .. } => Err(Error::new(
-            Reason::InvalidArgument,
-            "schedule show is read-only",
-        )),
-        ScheduleCmd::Offer { to, withdraw } => {
-            schedule::offer(store, caller, &Offer { to, withdraw })
-        }
-        ScheduleCmd::Adopt {
+        Change::Offer { to, withdraw } => schedule::offer(store, caller, &Offer { to, withdraw }),
+        Change::Adopt {
             team,
             path,
             evidence,
@@ -218,15 +230,15 @@ fn change(store: &Store, caller: &identity::Caller, cmd: ScheduleCmd) -> Result<
                 explicit,
             },
         ),
-        ScheduleCmd::Init { path } => schedule::register(store, caller, &path, true),
-        ScheduleCmd::Attach { path } => schedule::register(store, caller, &path, false),
-        ScheduleCmd::Manager {
+        Change::Init { path } => schedule::register(store, caller, &path, true),
+        Change::Attach { path } => schedule::register(store, caller, &path, false),
+        Change::Manager {
             member,
             scope,
             evidence,
             explicit,
         } => schedule::set_manager(store, caller, &member, &scope, &evidence, explicit),
-        ScheduleCmd::Archive {
+        Change::Archive {
             heal,
             expected_revision,
         } => schedule::archive_history(
@@ -237,8 +249,8 @@ fn change(store: &Store, caller: &identity::Caller, cmd: ScheduleCmd) -> Result<
                 expected_revision,
             },
         ),
-        ScheduleCmd::Move { path } => schedule::move_registration(store, caller, &path),
-        ScheduleCmd::Add {
+        Change::Move { path } => schedule::move_registration(store, caller, &path),
+        Change::Add {
             title,
             scope,
             owner_bu,
@@ -261,7 +273,7 @@ fn change(store: &Store, caller: &identity::Caller, cmd: ScheduleCmd) -> Result<
                 expected_revision: None,
             },
         ),
-        ScheduleCmd::Update {
+        Change::Update {
             item,
             title,
             priority,
@@ -289,7 +301,7 @@ fn change(store: &Store, caller: &identity::Caller, cmd: ScheduleCmd) -> Result<
                 expected_revision,
             },
         ),
-        ScheduleCmd::Dispatch {
+        Change::Dispatch {
             item,
             key,
             assignee,
@@ -307,20 +319,20 @@ fn change(store: &Store, caller: &identity::Caller, cmd: ScheduleCmd) -> Result<
                 expected_revision: None,
             },
         ),
-        ScheduleCmd::Reconcile { item, token } => {
+        Change::Reconcile { item, token } => {
             schedule::reconcile(store, caller, &Reconcile { item, token })
         }
-        ScheduleCmd::Retire {
+        Change::Retire {
             item,
             token,
             reason,
         } => schedule::retire_attempt(store, caller, &attempt(item, token, reason)),
-        ScheduleCmd::Abandon {
+        Change::Abandon {
             item,
             token,
             reason,
         } => schedule::abandon_attempt(store, caller, &attempt(item, token, reason)),
-        ScheduleCmd::Complete { item, evidence } => schedule::complete_item(
+        Change::Complete { item, evidence } => schedule::complete_item(
             store,
             caller,
             &CompleteItem {
@@ -329,7 +341,7 @@ fn change(store: &Store, caller: &identity::Caller, cmd: ScheduleCmd) -> Result<
                 expected_revision: None,
             },
         ),
-        ScheduleCmd::Cancel { item, reason } => schedule::cancel_item(
+        Change::Cancel { item, reason } => schedule::cancel_item(
             store,
             caller,
             &CancelItem {
@@ -338,13 +350,13 @@ fn change(store: &Store, caller: &identity::Caller, cmd: ScheduleCmd) -> Result<
                 expected_revision: None,
             },
         ),
-        ScheduleCmd::Hold {
+        Change::Hold {
             item,
             until,
             evidence,
             explicit,
         } => schedule::hold_item(store, caller, &item, &until, &evidence, explicit),
-        ScheduleCmd::Release {
+        Change::Release {
             item,
             evidence,
             explicit,

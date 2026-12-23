@@ -58,11 +58,7 @@ impl Stage {
 /// The stage of `duty`; `assignee_seen` is the assignee session's last hook
 /// sighting, when known.
 pub fn stage(st: &State, duty: &Duty, now: Ms, assignee_seen: Option<Ms>) -> Stage {
-    if !matches!(
-        duty.status,
-        DutyStatus::Proposed | DutyStatus::Accepted | DutyStatus::Blocked
-    ) || authz::bu_cancelled(st, &duty.bu)
-    {
+    if !duty.status.is_open() || authz::bu_cancelled(st, &duty.bu) {
         return Stage::Ended;
     }
     if !authz::holds(st, duty).is_empty() {
@@ -79,20 +75,40 @@ pub fn stage(st: &State, duty: &Duty, now: Ms, assignee_seen: Option<Ms>) -> Sta
         DutyStatus::Proposed => Stage::AwaitingAcceptance,
         DutyStatus::Blocked => Stage::Blocked,
         _ => match st.members.get(&duty.assignee) {
-            Some(m) if binding_word(m, now, assignee_seen) == "bound" => Stage::Working,
+            Some(m) if presence(m, now, assignee_seen) == Presence::Bound => Stage::Working,
             _ => Stage::Vacant,
         },
     }
 }
 
-/// How a member's seat stands: `pending`, `vacant`, `quiet` or `bound`.
-pub fn binding_word(m: &Member, now: Ms, last_seen: Option<Ms>) -> &'static str {
+/// How a member's seat stands. `Quiet` is bound but unseen for a while.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Presence {
+    Pending,
+    Vacant,
+    Quiet,
+    Bound,
+}
+
+impl Presence {
+    /// The name cards, the board and JSON output carry.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Vacant => "vacant",
+            Self::Quiet => "quiet",
+            Self::Bound => "bound",
+        }
+    }
+}
+
+pub fn presence(m: &Member, now: Ms, last_seen: Option<Ms>) -> Presence {
     match m.binding.state {
-        BindingState::Pending => "pending",
-        BindingState::Vacant => "vacant",
+        BindingState::Pending => Presence::Pending,
+        BindingState::Vacant => Presence::Vacant,
         BindingState::Bound => match last_seen {
-            Some(t) if now.saturating_sub(t) >= QUIET_AFTER_MS => "quiet",
-            _ => "bound",
+            Some(t) if now.saturating_sub(t) >= QUIET_AFTER_MS => Presence::Quiet,
+            _ => Presence::Bound,
         },
     }
 }

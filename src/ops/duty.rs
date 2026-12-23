@@ -230,7 +230,7 @@ pub fn duty_amend(
     if d.status == DutyStatus::Cancelled || authz::bu_cancelled(st, &d.bu) {
         return refuse(Reason::Cancelled, "duty cancelled");
     }
-    if version != d.version || !duty_open(d.status) {
+    if version != d.version || !d.status.is_open() {
         return refuse(Reason::Conflict, "duty version or status changed");
     }
     spec.require_terms()?;
@@ -285,7 +285,7 @@ pub fn duty_cancel(
     let m = find_member(st, &d.assignee)?;
     below(st, &a, m)?;
     authz::require(st, &a.id, Verb::Cancel, &d.scope)?;
-    if !duty_open(d.status) {
+    if !d.status.is_open() {
         return refuse(Reason::Conflict, "duty already terminal");
     }
     let d = st.duties.get_mut(duty).unwrap();
@@ -406,11 +406,4 @@ pub(super) fn find_duty<'a>(st: &'a State, id: &str) -> Result<&'a Duty> {
             "duty not found; try duty show for archived contracts",
         )
     })
-}
-
-pub(super) fn duty_open(s: DutyStatus) -> bool {
-    matches!(
-        s,
-        DutyStatus::Proposed | DutyStatus::Accepted | DutyStatus::Blocked
-    )
 }

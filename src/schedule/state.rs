@@ -114,6 +114,14 @@ pub struct ItemState {
     pub attempts: Vec<AttemptState>,
 }
 
+impl ItemState {
+    pub fn has_open_duty(&self) -> bool {
+        self.attempts
+            .iter()
+            .any(|a| matches!(a, AttemptState::Duty(_, status) if status.is_open()))
+    }
+}
+
 /// The team's items in Schedule order; empty when it registered no Schedule.
 pub fn item_states(store: &Store, st: &State, team: &str) -> Result<Vec<ItemState>> {
     let Some(registration) = st.schedules.get(team) else {

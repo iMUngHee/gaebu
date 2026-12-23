@@ -165,10 +165,7 @@ pub fn bu_close(st: &mut State, now: Ms, actor: &Actor, bu: &str) -> Result<Outc
         .bus
         .values()
         .any(|child| child.parent.as_deref() == Some(bu) && child.status == BuStatus::Open)
-        || st
-            .duties
-            .values()
-            .any(|d| d.bu == bu && duty_open(d.status))
+        || st.duties.values().any(|d| d.bu == bu && d.status.is_open())
         || st
             .leases
             .values()
@@ -251,7 +248,7 @@ pub fn bu_cancel(
     let scopes: Vec<_> = st
         .duties
         .values()
-        .filter(|d| bus.contains(&d.bu) && duty_open(d.status))
+        .filter(|d| bus.contains(&d.bu) && d.status.is_open())
         .flat_map(|d| d.scope.iter().cloned())
         .collect();
     authz::require(st, &a.id, Verb::Cancel, &scopes)?;
@@ -530,7 +527,7 @@ pub(super) fn cancel_bu(st: &mut State, now: Ms, bu: &str) -> Vec<String> {
     for d in st
         .duties
         .values_mut()
-        .filter(|d| bus.contains(&d.bu) && duty_open(d.status))
+        .filter(|d| bus.contains(&d.bu) && d.status.is_open())
     {
         d.status = DutyStatus::Cancelled;
         d.wait = None;
