@@ -699,6 +699,48 @@ test('cancelled schedule work keeps its live duty out of standalone working rows
   await ui.unmount()
 })
 
+test('filtered detail follows the open contract until removal, then starts at the first field', async ($, on) => {
+  let revision = 4
+  mountedWith(on, { run: argv => {
+    if (!argv.includes('me') || !argv.includes('--json')) return operationsRun(argv)
+    const items = revision === 4 ? SCHEDULE.items : revision === 5
+      ? [{ ...SCHEDULE.items[0], stage: 'working', stage_label: '진행' }] : []
+    return ran(JSON.stringify({ ...CARD, schedule: { ...SCHEDULE, revision, items } }))
+  } })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'filter-attention' })
+  await ui.press({ key: 'nav-detail' })
+  await ui.press({ key: 'move-next' })
+  revision = 5
+  await ui.press({ key: 'refresh' })
+  expect(await ui.find({ type: 'Text', text: /S-018.*전체 계약/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /필드 2\// })).toBeDefined()
+  await ui.press({ key: 'filter-attention' })
+  await ui.press({ key: 'filter-attention' })
+  expect(await ui.find({ type: 'Text', text: /S-018.*전체 계약/ })).toBeDefined()
+  revision = 6
+  await ui.press({ key: 'refresh' })
+  expect(await ui.find({ type: 'Text', text: /d-8.*전체 계약/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /필드 1\// })).toBeDefined()
+  await ui.unmount()
+})
+
+test('returning from detail selects the visible row before reopening detail', async ($, on) => {
+  mountedWith(on, { run: argv => operationsRun(argv) })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'select-S-019' })
+  await ui.press({ key: 'nav-detail' })
+  await ui.press({ key: 'filter-attention' })
+  expect(await ui.find({ type: 'Text', text: /S-019.*전체 계약/ })).toBeDefined()
+  await ui.press({ key: 'back' })
+  expect(await ui.find({ type: 'Text', text: /^> S-018/ })).toBeDefined()
+  await ui.press({ key: 'nav-detail' })
+  expect(await ui.find({ type: 'Text', text: /S-018.*전체 계약/ })).toBeDefined()
+  await ui.unmount()
+})
+
 test('detail scroll controls keep the selected contract instead of changing tasks', async ($, on) => {
   mountedWith(on, { run: argv => operationsRun(argv) })
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })

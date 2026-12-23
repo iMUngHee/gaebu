@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderInput, RenderElement } from 'claude-code'
 import type { CardDuty, CardView, DeskView } from '../types'
-import { bandSummary, contractFields, renderDesk, seatOf, visibleRows, workRows } from './operations'
+import { bandSummary, contractFields, renderDesk, seatOf, visibleRows, workRows, type WorkRow } from './operations'
 import { json, object, parseBoard, parseCard, parseDuty } from './contracts'
 
 // CLI snapshots own operational facts. Atoms retain a session-tagged last-good
@@ -62,6 +62,15 @@ function announce($: Ctx, before: CardView | null, after: CardView) {
   for (const escalation of before.escalations) if (!after.escalations.includes(escalation)) $.ui.toast(`개부: escalation 처리됨 — ${escalation.split(':')[0]}`)
 }
 
+function reconcileSelection(view: DeskView, rows: WorkRow[]): DeskView {
+  const { selected, tab, attention } = view
+  if (tab !== 'overview' && (selected?.startsWith('member:') || selected?.startsWith('bu:'))) return view
+  if (tab === 'detail' && rows.some(row => row.id === selected)) return view
+  const eligible = visibleRows(rows, attention)
+  if (eligible.some(row => row.id === selected)) return view
+  return { ...view, selected: eligible[0]?.id ?? null, detailOffset: 0 }
+}
+
 async function refreshSnapshot($: Ctx, capturedSession: string, capturedGeneration: number): Promise<void> {
   const current = () => sessionId === capturedSession && generation === capturedGeneration
   const previous = await read($, snapshot)
@@ -106,13 +115,7 @@ async function refreshSnapshot($: Ctx, capturedSession: string, capturedGenerati
     health: nextHealth,
   }))
   const rows = workRows(next, board)
-  await update($, view, previous => {
-    if (!current()) return previous
-    const eligible = visibleRows(rows, previous.attention)
-    const selected = previous.selected?.startsWith('member:') || previous.selected?.startsWith('bu:')
-      ? previous.selected : eligible.some(row => row.id === previous.selected) ? previous.selected : eligible[0]?.id ?? null
-    return { ...previous, selected }
-  })
+  await update($, view, previous => current() ? reconcileSelection(previous, rows) : previous)
   if (!current()) return
   const invalidated = board?.token !== known?.token || next.hash !== before?.hash
     || next.schedule?.revision !== before?.schedule?.revision || next.schedule?.schedule_id !== before?.schedule?.schedule_id
@@ -161,7 +164,11 @@ async function loadDetail($: Ctx): Promise<void> {
 }
 
 async function navigate($: Ctx, tab: DeskView['tab']): Promise<void> {
-  await update($, view, previous => ({ ...previous, tab, detailOffset: 0 }))
+  const state = await read($, snapshot)
+  await update($, view, previous => {
+    const next = { ...previous, tab, detailOffset: 0 }
+    return tab === 'overview' ? reconcileSelection(next, workRows(state.card, state.board)) : next
+  })
   if (tab === 'detail') await loadDetail($)
 }
 
@@ -254,11 +261,7 @@ export const register: Register = on => {
       filter: async () => {
         const state = await read($, snapshot)
         const rows = workRows(state.card, state.board)
-        await update($, view, previous => {
-          const attention = !previous.attention
-          const eligible = visibleRows(rows, attention)
-          return { ...previous, attention, selected: eligible.some(row => row.id === previous.selected) ? previous.selected : eligible[0]?.id ?? null }
-        })
+        await update($, view, previous => reconcileSelection({ ...previous, attention: !previous.attention }, rows))
       },
       refresh: async () => { await refresh($); if ((await read($, view)).tab === 'detail') await loadDetail($) },
     }, d)
