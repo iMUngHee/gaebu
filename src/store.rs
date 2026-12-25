@@ -787,26 +787,51 @@ fn replace_file_until(path: &Path, bytes: &[u8], deadline: Instant) -> Result<()
     result
 }
 
-/// Publish directory entries after file creation or rename on Unix.
+/// Publish directory entries after a file is created, renamed or removed.
 pub(crate) fn sync_dir(path: &Path) -> Result<()> {
-    #[cfg(unix)]
-    File::open(path)
-        .and_then(|dir| dir.sync_all())
-        .map_err(write_error)?;
-    // Windows has no portable directory-fsync API in std.
-    #[cfg(not(unix))]
-    let _ = path;
-    #[cfg(all(test, unix))]
+    #[cfg(windows)]
+    let synced = flush_dir(path);
+    #[cfg(not(windows))]
+    let synced = File::open(path).and_then(|dir| dir.sync_all());
+    synced.map_err(write_error)?;
+    #[cfg(test)]
     SYNCED_DIRS.with_borrow_mut(|paths| paths.push(path.to_path_buf()));
     Ok(())
 }
 
-#[cfg(all(test, unix))]
+/// Windows opens a directory only with backup semantics, and flushes it only
+/// through a handle that may write.
+#[cfg(windows)]
+fn flush_dir(path: &Path) -> io::Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    const ERROR_INVALID_FUNCTION: i32 = 1;
+    const ERROR_NOT_SUPPORTED: i32 = 50;
+    let dir = OpenOptions::new()
+        .write(true)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)?;
+    match dir.sync_all() {
+        // A network share has no such request; a home there keeps working
+        // with the order the server gives it.
+        Err(e)
+            if matches!(
+                e.raw_os_error(),
+                Some(ERROR_INVALID_FUNCTION | ERROR_NOT_SUPPORTED)
+            ) =>
+        {
+            Ok(())
+        }
+        synced => synced,
+    }
+}
+
+#[cfg(test)]
 std::thread_local! {
     static SYNCED_DIRS: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

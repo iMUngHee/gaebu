@@ -343,8 +343,9 @@ other tombstones nor archive segments. Historical lookup, dependency resolution
 and recovery guards read candidate segments. Normal duty guards and compaction
 eligibility do not scan archives. Locked lookups acquire the Schedule lock before
 `state.lock`; synchronous filesystem work can still exceed another caller's
-five-second lock budget. Windows has no portable directory sync; a power loss
-can undo deletions out of order and a resulting hole is reported as corruption.
+five-second lock budget. A network share on Windows may not support directory
+syncs; a power loss there can undo deletions out of order, and a resulting hole
+is reported as corruption.
 
 Schema 2 adopts its existing head/file as segment 1 in memory and writes schema 3
 on the next change. Empty legacy archives require no segment or sidecar. Schema 1
@@ -385,9 +386,10 @@ boundaries are stored in state, so uncommitted tails are ignored and trimmed on
 the next append. Append checks file length and the boundary newline; lookup
 parses the committed region under `state.lock`, serialized with repair. Large
 lookups can hold this lock long enough for another operation's 5-second wait
-budget to expire. Unix writes sync archive files and directory links before
-publishing state, and sync directories after atomic replacements. Windows
-retains file-sync/rename durability; physical power-loss behavior is untested.
+budget to expire. Writes sync archive files and directory links before
+publishing state, and sync directories after atomic replacements. A network
+share on Windows that does not support directory syncs retains
+file-sync/rename durability; physical power-loss behavior is untested.
 
 ### Healing an archive hole
 
@@ -428,5 +430,3 @@ and targets the caller team's three streams. All streams are pre-checked before
 the first deletion. A partial heal skips only its stream and preserves its hot
 candidates; other streams can still be maintained. Runtime reports use the same
 listed/unlisted distinction, with committed bytes instead of Schedule row counts.
-Windows directory flushing remains pending in `PLATFORMS.md`; this command offers
-explicit recovery without changing the storage schema.

@@ -155,16 +155,16 @@ truncation and malformed JSON, not malicious edits to otherwise valid JSON.
 Hot foreign-team duties retain `no_grant`; archived contracts are searched
 only in the caller team's file and foreign IDs return `not_found`.
 
-On Unix, archive file sync precedes sync of its team directory, archive
+Archive file sync precedes sync of its team directory, archive
 directory and home directory, then runtime state publication. Every successful
 state rename also syncs its parent, including the previous generation and
 Schedule saves. Session-log replacements retain file sync and rename without
 parent-directory sync, keeping this extra I/O outside prompt hooks. A sync error
 after rename may report failure after the state became visible; it does not
 promise rollback. Both visible generations remain
-safe because archive data was synced first. Windows retains file sync and
-rename, without portable directory-fsync durability. Process tests exercise
-publication failure, retries and lock races; they do not prove physical
+safe because archive data was synced first. A network share on Windows may
+refuse to sync a directory; there only file sync and rename hold. Process tests
+exercise publication failure, retries and lock races; they do not prove physical
 power-loss ordering, which requires code inspection or platform fault testing.
 
 Leases also compare overlapping scopes across Active teams with the same
@@ -224,7 +224,7 @@ Missing oldest prefixes, including a wholly absent archive, are interpreted as
 expired history; accidental loss there is not distinguishable from expiry.
 Missing files behind retained older files remain corruption. Bookkeeping may
 outlive expired files after a failed publication or repair. Directory syncs order
-deletions on Unix; Windows lacks that portable guarantee and power loss may leave
+deletions; without them, as on some network shares on Windows, power loss may leave
 a detected hole. Explicit maintenance removes files outside current bookkeeping;
 this also discards unpublished generations left by failed writes or repair.
 
