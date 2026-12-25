@@ -34,6 +34,25 @@ Development host: Windows, Rust 1.99.1, `x86_64-pc-windows-gnu`;
 Claude Code 2.1.317. Validation is recorded in `docs/verification.md`.
 Runtime changes use existing Rust dependencies and the standard OS file lock.
 
+Windows 11 Home 10.0.26300, NTFS, Rust 1.99.1, 2026-12-26, gaebu 0.11.0
+with directory flushes: fmt, strict clippy and `cargo test --locked`
+(612 passed, 0 failed, 8 ignored) pass, covering the 0.4.0 to 0.11.0 archive,
+migration, repair, heal, handoff, purge, removal-failure and lock tests.
+`claude plugin test mod` passes 32 of 32, and
+`real_pager_delivers_an_automation_report` passes against pager 0.14.0 with a
+scratch `PAGER_DB`.
+
+With that pager's roster an isolated Gaebu home vacated a gone Claude session
+and kept a Codex session whose host was gone but whose presence was unknown.
+Appointing and vacating also save their state in a home on an SMB share
+(`//localhost/C$`), which does not support directory flushes. Physical
+power-loss persistence is untested.
+
+`scripts/install.ps1` renames a running `gaebu.exe` aside, since Windows does
+not overwrite one. Checked in PowerShell 7 and 5.1: a first install, an install
+while `gaebu mcp` runs, a failed build, a failed swap and an interrupted one.
+`scripts/install.sh` also replaces a running one from Git Bash.
+
 ## macOS
 
 macOS 26.4 (arm64, APFS), Rust 1.95.0, 2026-11-11: `cargo fmt --check`,
@@ -84,30 +103,9 @@ physical power-loss persistence remains untested.
 
 ## Pending checks
 
-- Windows and macOS: exercise binding refresh with a real pager 0.10 roster.
-  On Linux an isolated Gaebu home vacated a gone Claude session and kept a
+- macOS: exercise binding refresh with a real pager 0.10 roster. On Linux and
+  Windows an isolated Gaebu home vacated a gone Claude session and kept a
   Codex session whose host was gone but whose presence was unknown.
-- Windows: implement directory flush in `store::sync_dir` by opening the directory
-  with backup semantics and flushing it; verify on a native Windows filesystem
-  with the archive tests. Until then power loss can leave an archive hole; recover
-  explicitly with `gaebu compact --heal` or `gaebu schedule archive --heal`.
-  A power loss can also bring back purged-team files after `purge_pending` was
-  cleared; those files become unlisted leftovers that nothing reads.
-- Windows: run the 0.6.0 handoff, purge, legacy-path protection,
-  publication/removal failure and repair tests natively. Linux and macOS ran
-  them locally; parent integration owns the three-platform CI gate.
-- Windows: run the 0.5.1 heal/pre-check/partial-failure tests natively. Linux
-  and macOS ran them locally; integration owns the three-platform CI gate.
-- Windows: run 0.5.0 segmented archives, lowered-limit maintenance,
-  delete-pending open retries, migration and repair on a native filesystem.
-  Linux and macOS ran them locally; parent integration owns the CI gate.
-- Windows: run the 0.4.1 Schedule schema-2 commitment, pruning, migration and
-  held-snapshot truncation tests; Linux and macOS ran them locally.
-- Windows: run the 0.4.0 archive, migration, repair, locking and native mod
-  tests. Prior release checks below do not cover these changes.
-- Windows: directory fsync is unavailable through the portable standard-library
-  path; storage retains file-sync/rename guarantees. Verify the new archive
-  behavior on a native Windows filesystem.
 - Linux and macOS: inspect narrow/wide, short-height, no-color, long Korean
   and ambiguous-width presentation.
 - User terminal themes and a live multi-session project: exercise the operations
