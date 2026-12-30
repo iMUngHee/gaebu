@@ -38,10 +38,14 @@ Notices are passed over while the turn that holds the words is still running: a
 pager poke, a background task's report or a peer's message says nothing the
 human said, so it neither supplies evidence nor withdraws it. That takes both:
 
-- The prompt is one whole notice, from its sender's first word to its last. A
-  prompt that quotes a notice and adds words around it is the human's latest
-  prompt. Words typed inside the body of a pasted report or message cannot be
-  told from it, unless the Claude mod's composer record names their author.
+- The prompt has exactly the form its sender writes, from the first word to the
+  last: a poke that names a Claude or Codex session or `gaebu stalled` as the
+  sender, a `<task-notification>` that a background task completed or failed, or
+  an `<agent-message from="...">`. Anything else withdraws the words before it:
+  words around a notice, a sender label with spaces, an attribute the host does
+  not write. So does whatever may carry the human's own later word: a poke from
+  any other sender, such as a Discord bridge or an automation, a monitor's
+  event, and the report of a stopped task.
 - It carries the same turn id as the words (`prompt_id` from Claude Code,
   `turn_id` from Codex). A host sends no Stop when the human interrupts, but
   whatever comes next has another id, so a notice that wakes the session does
@@ -49,7 +53,17 @@ human said, so it neither supplies evidence nor withdraws it. That takes both:
   window. Observed in Claude Code 2.1.358 and Codex 0.180.0.
 
 Anything the human types into the turn replaces the words before it; the engine
-does not judge whether the two agree.
+does not judge whether the two agree. Two cases remain that it cannot tell from
+a notice: words typed inside the body of a pasted report or message, and a name
+changed in a pasted poke. The Claude mod's composer record tells them apart;
+Codex has none.
+
+A poke names a sender and not what the mail says, so some mail that carries the
+human's later word is passed over: what they send with `pager send --human` from
+inside an agent's session, which names that session; what reaches Codex while an
+earlier session's poke is still queued, for which pager queues no second poke;
+and what a peer reports of them. The agent must read waiting mail before it acts
+on the words.
 
 The human's reply to a question (`gaebu answer --evidence`) must quote the whole
 prompt, because other members read the quote as what the human said. The engine

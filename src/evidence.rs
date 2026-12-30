@@ -14,8 +14,12 @@ use sha2::{Digest, Sha256};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PromptClass {
     User,
-    /// Excluded, with the rule that matched.
+    /// Excluded, with the rule that matched. It may be the human quoting a
+    /// notice and adding "stop".
     Excluded(&'static str),
+    /// Excluded, and one notice as its sender writes it, from its first word to
+    /// its last.
+    Notice(&'static str),
 }
 
 /// The single place the exclusion rules live.
@@ -24,15 +28,20 @@ pub fn classify(prompt: &str) -> PromptClass {
     if prompt.is_empty() {
         return PromptClass::Excluded("empty");
     }
+    if let Some(sender) = notice(prompt) {
+        return PromptClass::Notice(sender);
+    }
     if prompt.contains("[pager-poke]") || prompt.starts_with("pager: new mail for ") {
         return PromptClass::Excluded("pager");
     }
     for marker in [
         "Another Claude session sent a message",
         "<agent-message",
+        "<cross-session-message",
+        "<teammate-message",
         "[SYSTEM NOTIFICATION",
-        "<side-sessions-event>",
-        "<task-notification>",
+        "<side-sessions-event",
+        "<task-notification",
     ] {
         if prompt.contains(marker) {
             return PromptClass::Excluded(marker);
@@ -41,35 +50,76 @@ pub fn classify(prompt: &str) -> PromptClass {
     PromptClass::User
 }
 
-/// Whether `prompt` is one notice as its sender writes it, from its first word
-/// to its last. `classify` excludes any prompt that mentions a marker; such a
-/// prompt may be the human quoting a notice and adding "stop".
-pub fn is_notice(prompt: &str) -> bool {
-    let prompt = prompt.trim();
+/// Who wrote `prompt`, if it has exactly the form of a notice that carries
+/// nothing the human said. Anything short of that form is not a notice: the
+/// words before it are then refused, which costs the human a repetition, while a
+/// mistake the other way would act on words they may have taken back.
+fn notice(prompt: &str) -> Option<&'static str> {
     if let Some(poke) = prompt.strip_prefix("pager: new mail for ") {
-        // "<alias> from <sender>. [pager-poke] <hint>", with the hint of this
-        // pager or of 0.8.0 and older.
-        let Some((names, hint)) = poke.split_once(". [pager-poke] ") else {
-            return false;
-        };
-        return names.split_once(" from ").is_some_and(|(alias, sender)| {
-            !alias.contains(char::is_whitespace) && !sender.contains(['\r', '\n'])
-        }) && matches!(
-            hint,
-            "If mail is missing, run msg_list."
-                | "If it is not shown with this turn, run msg_list (or `pager ls`, which shows \
-                   it without marking it read)."
-        );
+        // The hint of this pager, or of 0.8.0 and older.
+        let names = poke
+            .strip_suffix(". [pager-poke] If mail is missing, run msg_list.")
+            .or_else(|| {
+                poke.strip_suffix(
+                    ". [pager-poke] If it is not shown with this turn, run msg_list (or \
+                     `pager ls`, which shows it without marking it read).",
+                )
+            })?;
+        let (alias, sender) = names.split_once(" from ")?;
+        // Other senders may relay the human, as a Discord bridge does.
+        let session = sender
+            .strip_suffix(" (claude session)")
+            .or_else(|| sender.strip_suffix(" (codex session)"));
+        return (is_name(alias)
+            && (session.is_some_and(is_name) || sender == "automation:gaebu-stalled"))
+            .then_some("pager");
     }
-    ["task-notification", "agent-message"].iter().any(|tag| {
-        let (open, close) = (format!("<{tag}"), format!("</{tag}>"));
-        prompt
-            .strip_prefix(&open)
-            .is_some_and(|rest| rest.starts_with(['>', ' ']))
-            && prompt.ends_with(&close)
-            && prompt.matches(&open).count() == 1
-            && prompt.matches(&close).count() == 1
+    if let Some(report) = prompt.strip_prefix("<task-notification>") {
+        return (is_body(report, "task-notification") && is_task_end(report))
+            .then_some("<task-notification");
+    }
+    let (from, message) = prompt
+        .strip_prefix("<agent-message from=\"")?
+        .split_once("\">\n")?;
+    (is_name(from) && is_body(message, "agent-message")).then_some("<agent-message")
+}
+
+fn is_name(text: &str) -> bool {
+    !text.is_empty()
+        && text
+            .chars()
+            .all(|c| c.is_alphanumeric() || "-_.@".contains(c))
+}
+
+/// Whether a background task's report says that the task ran to its end. The
+/// human may have stopped a killed one, and an event may relay what they wrote.
+fn is_task_end(report: &str) -> bool {
+    report
+        .strip_prefix("\n<task-id>")
+        .and_then(|report| report.split_once("<summary>"))
+        .is_some_and(|(head, rest)| {
+            ["completed", "failed"]
+                .iter()
+                .any(|end| head.contains(&format!("\n<status>{end}</status>\n")))
+                && !rest.contains("<event>")
+        })
+}
+
+/// `text` closes `tag` at its end, and neither opens nor closes it before.
+fn is_body(text: &str, tag: &str) -> bool {
+    text.strip_suffix(&format!("</{tag}>")).is_some_and(|body| {
+        !body.contains(&format!("<{tag}")) && !body.contains(&format!("</{tag}"))
     })
+}
+
+/// Whether the hook alone lets `event` stand for the human's words. An older
+/// binary may have recorded as the human's a prompt the rules exclude.
+fn is_users(event: &SessionEvent) -> bool {
+    event.kind == EventKind::UserPrompt
+        && event
+            .text
+            .as_deref()
+            .is_none_or(|text| classify(text) == PromptClass::User)
 }
 
 /// Trim and CRLF→LF before hashing.
@@ -219,7 +269,11 @@ pub fn current_turn_evidence(
              instruction",
         );
     }
-    if !attested && (latest.kind != EventKind::UserPrompt || mod_active_at(events, latest.at)) {
+    // The clock may have stepped back between the words and the notice.
+    if latest.at > now {
+        return refuse(Reason::NoUserEvidence, "prompt window is closed");
+    }
+    if !attested && (!is_users(latest) || mod_active_at(events, latest.at)) {
         return refuse(
             Reason::NoUserEvidence,
             "current prompt has no eligible user provenance",
@@ -353,7 +407,7 @@ pub fn recorded_source(
     }
     let hit = events
         .iter()
-        .filter(|e| e.kind == EventKind::UserPrompt)
+        .filter(|e| is_users(e))
         .filter(|e| {
             e.text.as_deref().is_some_and(|t| {
                 let t = t.split_whitespace().collect::<Vec<_>>().join(" ");

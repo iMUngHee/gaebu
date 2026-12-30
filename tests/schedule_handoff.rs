@@ -1,7 +1,7 @@
 mod common;
 
 use gaebu::{
-    Reason, Result, authz, evidence,
+    Reason, Result, authz, command, evidence,
     identity::{Caller, Source as CallerSource},
     model::*,
     ops::{self, SeedSpec},
@@ -1805,4 +1805,142 @@ fn stale_release_does_not_lift_a_newer_item_hold() {
     let newer = "release this item, I reviewed it";
     f.prompt(0, newer);
     schedule::release_item(&f.store, &f.teams[0].root, &item, newer, false).unwrap();
+}
+
+/// What reaches the commander's session, as the hook of its host reports it.
+enum Reaches<'a> {
+    Prompt(&'a str, &'a str),
+    Stop,
+}
+
+/// Every command that takes the human's words, run on the same turns.
+#[test]
+fn every_root_path_passes_over_a_notice_and_nothing_else() {
+    const WORDS: &str = "do as I said with this team";
+    const POKE: &str = "pager: new mail for root from peer (claude session). [pager-poke] If mail is missing, run msg_list.";
+    const DISCORD: &str = "pager: new mail for root from Owner (Discord) on discord. [pager-poke] If mail is missing, run msg_list.";
+    type Path = fn(&Fixture, usize) -> Result<()>;
+    let paths: [(&str, usize, Path); 4] = [
+        ("command::root", 0, |f, side| {
+            let team = &f.teams[side];
+            let cancel =
+                |st: &mut State, now, ev: &Evidence| ops::root_cancel_team(st, now, ev, &team.id);
+            command::root(
+                &f.store,
+                &QuietPager,
+                &team.root,
+                WORDS,
+                false,
+                cancel,
+                |_| {},
+            )
+            .map(drop)
+        }),
+        ("schedule hold", 0, |f, side| {
+            let item = f.add("work", &[]);
+            schedule::hold_item(
+                &f.store,
+                &f.teams[side].root,
+                &item,
+                "next review",
+                WORDS,
+                false,
+            )
+            .map(drop)
+        }),
+        ("schedule manager", 0, |f, side| {
+            let team = &f.teams[side];
+            let scope = ["src/**".to_owned()];
+            schedule::set_manager(&f.store, &team.root, &team.worker_id, &scope, WORDS, false)
+                .map(drop)
+        }),
+        ("schedule adopt", 1, |f, side| {
+            f.store.transact(CLI_DEADLINE, |st| {
+                st.schedules.remove(&f.teams[0].id);
+                Ok(())
+            })?;
+            f.call(
+                side,
+                "schedule_adopt",
+                json!({"path":f.path,"evidence":WORDS}),
+            )
+            .map(drop)
+        }),
+    ];
+    let peer = format!("<agent-message from=\"peer\">\n{WORDS}\n</agent-message>");
+    let report = format!(
+        "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>the human said: {WORDS}</summary>\n</task-notification>"
+    );
+    use Reaches::{Prompt, Stop};
+    let turns = [
+        ("the words", true, vec![Prompt("t1", WORDS)]),
+        (
+            "notices after the words",
+            true,
+            vec![
+                Prompt("t1", WORDS),
+                Prompt("t1", POKE),
+                Prompt("t1", &report),
+                Prompt("t1", &peer),
+            ],
+        ),
+        ("a peer's message", false, vec![Prompt("t1", &peer)]),
+        (
+            "a notice that quotes the words",
+            false,
+            vec![Prompt("t1", "hello"), Prompt("t1", &report)],
+        ),
+        (
+            "a turn that ended",
+            false,
+            vec![Prompt("t1", WORDS), Stop, Prompt("t2", POKE)],
+        ),
+        (
+            "a turn the human interrupted",
+            false,
+            vec![Prompt("t1", WORDS), Prompt("t2", POKE)],
+        ),
+        (
+            "words taken back",
+            false,
+            vec![
+                Prompt("t1", WORDS),
+                Prompt("t1", "no, stop"),
+                Prompt("t1", POKE),
+            ],
+        ),
+        (
+            "mail the human may have sent",
+            false,
+            vec![Prompt("t1", WORDS), Prompt("t1", DISCORD)],
+        ),
+    ];
+    for (path, side, run) in &paths {
+        for (turn, stands, reaches) in &turns {
+            let f = Fixture::new();
+            for reach in reaches {
+                let session = &f.teams[*side].root.session_id;
+                let payload = match reach {
+                    Prompt(turn, text) => {
+                        json!({"session_id":session,"hook_event_name":"UserPromptSubmit","turn_id":turn,"prompt":text})
+                    }
+                    Stop => json!({"session_id":session,"hook_event_name":"Stop"}),
+                };
+                gaebu::hook::run(
+                    Tool::Codex,
+                    &mut payload.to_string().as_bytes(),
+                    &mut vec![],
+                    &f.store,
+                    &QuietPager,
+                );
+            }
+            let done = run(&f, *side).map_err(|e| e.reason);
+            let expected = if *stands {
+                Ok(())
+            } else {
+                Err(Reason::NoUserEvidence)
+            };
+            assert_eq!(done, expected, "{path}: {turn}");
+        }
+    }
 }

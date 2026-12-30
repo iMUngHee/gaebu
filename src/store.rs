@@ -308,7 +308,7 @@ pub struct SessionEvent {
     pub at: Ms,
     pub kind: EventKind,
     pub sha256: Option<String>,
-    /// Prompt text (user prompts only), at most 4 KB.
+    /// Prompt text, at most 4 KB.
     pub text: Option<String>,
     /// Why an excluded prompt was excluded.
     pub excluded_by: Option<String>,

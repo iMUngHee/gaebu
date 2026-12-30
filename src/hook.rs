@@ -172,10 +172,13 @@ fn run_budget(
         let recorded = match event.as_str() {
             "UserPromptSubmit" => {
                 let prompt = evidence::normalize(&input.prompt);
-                let (kind, excluded_by) = match evidence::classify(&input.prompt) {
-                    evidence::PromptClass::User => (store::EventKind::UserPrompt, None),
+                let (kind, excluded_by, notice) = match evidence::classify(&prompt) {
+                    evidence::PromptClass::User => (store::EventKind::UserPrompt, None, false),
                     evidence::PromptClass::Excluded(rule) => {
-                        (store::EventKind::ExcludedPrompt, Some(rule.to_owned()))
+                        (store::EventKind::ExcludedPrompt, Some(rule), false)
+                    }
+                    evidence::PromptClass::Notice(sender) => {
+                        (store::EventKind::ExcludedPrompt, Some(sender), true)
                     }
                 };
                 session.record(store::SessionEvent {
@@ -183,9 +186,9 @@ fn run_budget(
                     at: now,
                     kind,
                     sha256: Some(evidence::sha256_hex(&prompt)),
-                    notice: evidence::is_notice(&prompt),
                     text: Some(prompt),
-                    excluded_by,
+                    excluded_by: excluded_by.map(str::to_owned),
+                    notice,
                     turn: input
                         .turn_id
                         .or(input.prompt_id)
