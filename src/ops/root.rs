@@ -281,6 +281,7 @@ pub fn root_dismiss(st: &mut State, now: Ms, ev: &Evidence, alias: &str) -> Resu
     let m = alias_member(st, alias)?.clone();
     // The words named whoever held the alias when they were said.
     newer(ev, m.binding.designated_at)?;
+    seat::cancel_pending_manager(st, &m.id);
     st.members.get_mut(&m.id).unwrap().status = MemberStatus::Dismissed;
     let affected: Vec<_> = st
         .members

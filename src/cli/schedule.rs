@@ -59,7 +59,8 @@ pub enum Change {
         path: std::path::PathBuf,
     },
     /// Root directive: seat, replace or remove (`commander`) the separate
-    /// Schedule manager, quoting the human's current-turn words.
+    /// Schedule manager, quoting the human's current-turn words. A pending
+    /// choice takes effect when the target's hook confirms its binding.
     Manager {
         member: String,
         #[arg(long, value_delimiter = ',')]

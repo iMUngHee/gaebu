@@ -164,6 +164,23 @@ pub fn check_actor<'a>(st: &'a State, actor: &Actor) -> Result<&'a Member> {
     }
 }
 
+/// The commander continues scheduling until the designated session confirms.
+/// A missing or vacant seat still needs an explicit repair.
+pub(crate) fn acting_manager<'a>(
+    st: &'a State,
+    team: &str,
+    reg: &'a crate::model::ScheduleRegistration,
+) -> &'a str {
+    reg.manager
+        .as_deref()
+        .filter(|id| {
+            !st.members
+                .get(*id)
+                .is_some_and(|m| m.binding.state == BindingState::Pending)
+        })
+        .unwrap_or(&st.teams[team].commander)
+}
+
 /// A seat that can still be acted from: its member is not dismissed and
 /// neither its bu, a bu above it nor its team is cancelled. Only live seats
 /// occupy their alias and session, so whoever sat in cancelled work can be

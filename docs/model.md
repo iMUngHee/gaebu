@@ -46,7 +46,7 @@ unique among the team's active members.
 ## Entities
 
 - **Runtime origin**: a stable `runtime_id`, initialized on the first committed write, qualifies local organization references and prevents another machine's numeric IDs from matching accidentally. Empty fresh reads remain empty.
-- **Schedule registration**: `State.schedules[team]` records a canonical absolute project artifact path, its immutable Schedule ID, optional manager member, optional `offer` target team ID and a `predecessors` set of inherited team IDs. No manager means the commander retains scheduling. Registration is local authority; the file cannot create grants. Adoption transfers the registration and accumulates predecessors, excluding its new owner. See [Schedule operations](schedules.md).
+- **Schedule registration**: `State.schedules[team]` records a canonical absolute project artifact path, its immutable Schedule ID, optional manager member, optional `offer` target team ID and a `predecessors` set of inherited team IDs. The commander schedules when no manager is named or the named seat is pending. The manager member ID and the seat's binding determine the handoff, without a second stored directive. Registration is local authority; the file cannot create grants. Adoption transfers the registration and accumulates predecessors, excluding its new owner. See [Schedule operations](schedules.md).
 - **Team**: one commander and everyone under them. `project` is a label that
   scopes are relative to. `root_bu` is the commander's own bu (named after
   the commander's title, 대장군부 for example). `status` is `active` or `cancelled`.

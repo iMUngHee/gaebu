@@ -34,8 +34,25 @@ directive that seated a separate manager was `explicit` or `inferred`; it is
 directives were recorded. The manager keeps the title when it moves to
 another unit or becomes a head.
 
-The separate manager must be a bound subordinate with a valid, scoped `assign`
-grant. Supplying `--scope` delegates that scope through the existing grant checks.
+Choose an active subordinate with a bound or pending seat and a valid, scoped
+`assign` grant. Supplying `--scope` delegates that scope through the existing
+grant checks. The grant and the manager role are separate: changing managers
+does not revoke grants. Use `revoke` to withdraw a grant.
+
+If one instruction both assigns staff and names a manager, run `assign`,
+register the Schedule if needed, then run `schedule manager` in the same
+turn. An unregistered Schedule returns `not_found` without reserving a seat.
+The reply includes the chosen seat's `binding`. While it is `pending`,
+`schedule show` identifies the designated member with `manager.state: pending`.
+The commander still schedules (card mode `combined`). The session's first
+matching hook binds the seat and transfers scheduling (mode `separate`).
+A later prompt neither cancels the choice nor authorizes replay of the old words.
+
+If the seat stays pending, the commander keeps scheduling. A new human
+directive can replace the choice or return it to `commander`. Dismissal,
+rebinding to a different alias or cancelling the pending member's unit or team
+clears the reservation. A late hook cannot revive a withdrawn appointment.
+
 The manager chooses operational priority and responsible units. It cannot use
 that appointment to issue duties to sibling units' workers or lift a human hold.
 The current head of a work item's responsible unit is its task master: it

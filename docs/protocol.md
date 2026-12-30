@@ -34,21 +34,21 @@ assigns titles and unit names at appointment, so the proposal names neither.
    example "가절월 줄게, nawi·bepo를 속관으로".
 4. The agent runs `appoint` and `assign` with those words as evidence. A seat
    for the session running them is bound at once.
-5. The agent continues with `bu form` and `duty issue` where the plan needs
-   them.
-6. If the human asked for a 황문시랑, the agent registers the Schedule, waits
-   until that seat is bound, and runs `schedule manager`.
+5. If the human named a 황문시랑, register the Schedule now if necessary.
+   Run `schedule manager` with the same current-turn evidence, even when
+   the chosen seat is pending. The title is set immediately.
+6. Continue with `bu form` and `duty issue` where the plan needs them.
 
 A unit below the commander's is the exception: propose one only when two or
 more bundled outcomes each need a head and workers. Ask everything in the one
 proposal, since a separate question about units reads as an instruction to
 form them.
 
-Evidence is the human's current turn only. A subordinate's seat is confirmed
-by its own session's next hook, so step 6 rarely fits in the turn of step 3.
-When that turn has ended, report that the seat is ready and ask the human to
-state the 황문시랑 instruction again; quote the new words, never the earlier
-turn.
+Only the human's current turn can authorize the appointment. Once recorded,
+it survives later prompts. The commander schedules until the target's own
+hook confirms the seat, then the manager takes over without a second command.
+If the seat never binds, the commander keeps scheduling. To withdraw or
+replace the choice, use a new current directive. See [Schedules](schedules.md).
 
 ## A. Issue an outcome brief
 
