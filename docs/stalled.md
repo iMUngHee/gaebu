@@ -25,8 +25,19 @@ A session rests when the last event its hook recorded is a `Stop` at least
 `--after` minutes old. A prompt, a pager poke and a mod heartbeat after the
 `Stop` all start a turn, so that session is then working.
 
-This is an observation, not a verdict. Three cases look the same from the
-log, and the command cannot tell them apart:
+When the latest [Claude Code Stop](https://code.claude.com/docs/en/hooks#stop-input)
+lists a background task other than a `monitor`, Gaebu waits at least 30 minutes
+from that Stop. A longer `--after` still applies. This matches the default
+`duty wait` interval and gives a shell job or subagent time to wake the session.
+The hook sees only a snapshot. A job that keeps running, hangs or finishes
+without waking the session can still trigger a report after that interval.
+
+A monitor alone, an empty list, an older log or a host that omits
+`background_tasks` keeps the ordinary threshold. The
+[Codex Stop inputs](https://learn.chatgpt.com/docs/hooks#stop) do not list
+background tasks. A later Stop replaces the previous snapshot.
+
+Three other cases look the same from the log:
 
 - A session whose person is reading its answer rests the same way.
 - Another `Stop` hook may have continued the turn, and a peer message may

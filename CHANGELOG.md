@@ -9,6 +9,23 @@ Each entry says what changed for someone running Gaebu: commands, refusals,
 cards, state, the mod. It also says whether an older binary can still read
 the state, and anything to do after upgrading.
 
+## 0.11.4 — 2026-12-31
+
+### Fixed
+
+- `gaebu stalled` no longer reports a Claude Code session after 10 minutes while
+  a shell job or subagent it started is running. It reports it 30 minutes after
+  the last `Stop`, or after `--after` when that is longer. A session with only a
+  monitor, or with nothing running, is reported as before, and so is Codex, which
+  does not say what it left running.
+- Developer capture (`capture.on`) skips a hook input that lists background
+  tasks, since their commands may be private. The session log keeps only
+  whether there was one.
+
+### Compatibility
+
+- Older binaries can read the state and the session logs.
+
 ## 0.11.3 — 2026-12-31
 
 ### Changed

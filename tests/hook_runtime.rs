@@ -425,6 +425,33 @@ fn hook_capture_flag_saves_raw_payload_and_does_not_notify() {
 }
 
 #[test]
+fn background_commands_stay_out_of_the_session_log_and_debug_capture() {
+    let f = Fixture::new();
+    std::fs::write(f.path.join("capture.on"), b"").unwrap();
+    for kind in ["monitor", "shell"] {
+        let raw = serde_json::json!({
+            "session_id":"private", "hook_event_name":"Stop",
+            "background_tasks":[{"type":kind,"command":"private-command","description":"private-text"}]
+        });
+        f.run(
+            Tool::Claude,
+            raw.to_string().as_bytes(),
+            &FakePager(HostStatus::Unknown),
+        );
+    }
+    let log = f.store.session("private");
+    assert_eq!(log.events().unwrap().len(), 2);
+    let text = std::fs::read_to_string(log.dir().join("events.jsonl")).unwrap();
+    assert!(!text.contains("private-"));
+    if f.store.capture_dir().exists() {
+        for file in std::fs::read_dir(f.store.capture_dir()).unwrap() {
+            let text = std::fs::read_to_string(file.unwrap().path()).unwrap();
+            assert!(!text.contains("private-"));
+        }
+    }
+}
+
+#[test]
 fn hook_store_open_error_still_exits_zero() {
     let f = Fixture::new();
     let file = f.path.join("file");

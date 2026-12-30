@@ -438,6 +438,102 @@ fn kind_team_idle_needs_no_work_at_all() {
     assert!(w.of(Kind::TeamIdle).is_empty());
 }
 
+fn stop_hook(w: &World, tool: Tool, tasks: serde_json::Value) -> Ms {
+    let mut payload = json!({"session_id":"s-aide","hook_event_name":"Stop"});
+    if !tasks.is_null() {
+        payload["background_tasks"] = tasks;
+    }
+    let mut output = Vec::new();
+    gaebu::hook::run(
+        tool,
+        &mut payload.to_string().as_bytes(),
+        &mut output,
+        &w.store,
+        &w.pager,
+    );
+    assert!(output.is_empty());
+    let log = w.store.session("s-aide").events().unwrap();
+    let last = log.last().unwrap();
+    assert_eq!(last.kind, EventKind::Stop);
+    last.at
+}
+
+#[test]
+fn background_work_delays_the_report_but_does_not_hide_a_stall() {
+    let w = World::new();
+    w.accepted("aide");
+    let stop = stop_hook(
+        &w,
+        Tool::Claude,
+        json!([
+            {"type":"monitor", "status":"running"},
+            {"type":"shell", "status":"running", "command":"test"},
+        ]),
+    );
+    assert_eq!(w.notify_at(stop + AFTER).sent, 0);
+    assert_eq!(w.notify_at(stop + 30 * MINUTE - 1).sent, 0);
+    assert!(w.sends().is_empty());
+    assert_eq!(w.notify_at(stop + 30 * MINUTE).sent, 1);
+    assert_eq!(w.sends()[0].target, "boss");
+}
+
+#[test]
+fn background_work_respects_a_longer_threshold_and_the_latest_stop() {
+    let w = World::new();
+    w.accepted("aide");
+    let stop = stop_hook(
+        &w,
+        Tool::Claude,
+        json!([{"type":"subagent","status":"running"}]),
+    );
+    let find = |after, now| {
+        stalled::find(&w.store, &w.pager, after, now)
+            .unwrap()
+            .findings
+    };
+    assert!(find(AFTER, stop + AFTER).is_empty());
+    assert!(find(45 * MINUTE, stop + 44 * MINUTE).is_empty());
+    let findings = find(45 * MINUTE, stop + 45 * MINUTE);
+    assert_eq!(findings[0].kind, Kind::IdleAfterStop);
+    assert_eq!(findings[0].since, Some(stop));
+    let later = stop_hook(&w, Tool::Claude, json!([]));
+    assert_eq!(find(AFTER, later + AFTER)[0].kind, Kind::IdleAfterStop);
+}
+
+#[test]
+fn monitor_only_and_missing_background_tasks_keep_the_normal_threshold() {
+    let w = World::new();
+    w.accepted("aide");
+    for (tool, tasks) in [
+        (
+            Tool::Claude,
+            json!([{"type":"monitor","status":"running","command":"watch"}]),
+        ),
+        (Tool::Claude, json!([])),
+        (Tool::Claude, json!(null)),
+        (Tool::Codex, json!(null)),
+    ] {
+        let stop = stop_hook(&w, tool, tasks);
+        let find = |now| {
+            stalled::find(&w.store, &w.pager, AFTER, now)
+                .unwrap()
+                .findings
+        };
+        assert!(find(stop + AFTER - 1).is_empty());
+        assert_eq!(find(stop + AFTER)[0].kind, Kind::IdleAfterStop);
+    }
+}
+
+#[test]
+fn old_stop_without_background_metadata_still_counts() {
+    let w = World::new();
+    w.accepted("aide");
+    let path = w.store.session("s-aide").dir().join("events.jsonl");
+    let old = json!({"seq":1,"kind":"stop","at":w.now-AFTER,"text":null,"sha256":null,"excluded_by":null});
+    fs::write(path, format!("{old}\n")).unwrap();
+    assert_eq!(w.of(Kind::IdleAfterStop).len(), 1);
+}
+
 #[test]
 fn kind_idle_after_stop() {
     let w = World::new();
