@@ -94,15 +94,15 @@ fn is_name(text: &str) -> bool {
 /// Whether a background task's report says that the task ran to its end. The
 /// human may have stopped a killed one, and an event may relay what they wrote.
 fn is_task_end(report: &str) -> bool {
-    report
-        .strip_prefix("\n<task-id>")
-        .and_then(|report| report.split_once("<summary>"))
-        .is_some_and(|(head, rest)| {
-            ["completed", "failed"]
-                .iter()
-                .any(|end| head.contains(&format!("\n<status>{end}</status>\n")))
-                && !rest.contains("<event>")
-        })
+    !report.contains("<event")
+        && report
+            .strip_prefix("\n<task-id>")
+            .and_then(|report| report.split_once("<summary>"))
+            .is_some_and(|(head, _)| {
+                ["completed", "failed"]
+                    .iter()
+                    .any(|end| head.contains(&format!("\n<status>{end}</status>\n")))
+            })
 }
 
 /// `text` closes `tag` at its end, and neither opens nor closes it before.

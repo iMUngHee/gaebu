@@ -24,8 +24,10 @@ the state, and anything to do after upgrading.
   a peer's message reaches the turn after them. Before, the next root
   directive was refused with `no_user_evidence` and the human had to repeat
   the instruction. Words are still refused after the human writes again,
-  interrupts, or the turn ends, and after anything that may carry their own
-  later word: mail from Discord, a monitor's event or a stopped task's report.
+  interrupts, or the turn ends. They are also refused after mail from Discord,
+  a monitor's event or a stopped task's report, which may carry their own later
+  word. With pager 0.14.1 or later that includes mail they send from inside an
+  agent's session with `pager send --human`.
 - A `<cross-session-message>`, a `<teammate-message>`, and a
   `<task-notification>` or `<side-sessions-event>` with attributes are no longer
   taken for the human's prompt, in earlier logs as well. A prompt of theirs that

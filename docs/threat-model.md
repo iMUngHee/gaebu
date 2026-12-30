@@ -58,12 +58,17 @@ a notice: words typed inside the body of a pasted report or message, and a name
 changed in a pasted poke. The Claude mod's composer record tells them apart;
 Codex has none.
 
-A poke names a sender and not what the mail says, so some mail that carries the
-human's later word is passed over: what they send with `pager send --human` from
-inside an agent's session, which names that session; what reaches Codex while an
-earlier session's poke is still queued, for which pager queues no second poke;
-and what a peer reports of them. The agent must read waiting mail before it acts
-on the words.
+The human's later word can also reach the session without withdrawing the
+earlier ones, so the agent must read waiting mail before it acts on them:
+
+- pager before 0.14.1 names only the session in a poke for mail the human sends
+  with `pager send --human` from inside an agent's session. Later versions end
+  the sender with `(human session)`, which withdraws the words.
+- A notice does not show what the mail says, and a peer's mail, a peer's message
+  or a background agent's result may report what the human said.
+- Codex runs a queued poke as a turn of its own once the running turn has ended
+  (observed in 0.180.0). Until then nothing tells the running turn that mail
+  has come, from Discord or anyone else.
 
 The human's reply to a question (`gaebu answer --evidence`) must quote the whole
 prompt, because other members read the quote as what the human said. The engine

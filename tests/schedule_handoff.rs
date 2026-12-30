@@ -1818,6 +1818,7 @@ enum Reaches<'a> {
 fn every_root_path_passes_over_a_notice_and_nothing_else() {
     const WORDS: &str = "do as I said with this team";
     const POKE: &str = "pager: new mail for root from peer (claude session). [pager-poke] If mail is missing, run msg_list.";
+    const HUMAN: &str = "pager: new mail for root from peer (claude session) (human session). [pager-poke] If mail is missing, run msg_list.";
     const DISCORD: &str = "pager: new mail for root from Owner (Discord) on discord. [pager-poke] If mail is missing, run msg_list.";
     type Path = fn(&Fixture, usize) -> Result<()>;
     let paths: [(&str, usize, Path); 4] = [
@@ -1913,6 +1914,11 @@ fn every_root_path_passes_over_a_notice_and_nothing_else() {
             "mail the human may have sent",
             false,
             vec![Prompt("t1", WORDS), Prompt("t1", DISCORD)],
+        ),
+        (
+            "mail the human sent from an agent's session",
+            false,
+            vec![Prompt("t1", WORDS), Prompt("t1", HUMAN)],
         ),
     ];
     for (path, side, run) in &paths {

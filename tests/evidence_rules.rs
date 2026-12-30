@@ -633,8 +633,10 @@ fn only_a_whole_notice_of_a_known_turn_is_passed_over() {
             POKE.replace("nawi ", " "),
             POKE.replace(" (claude session)", ""),
             POKE.replace("gapu", ""),
-            // Mail the human may have written, from Discord or through an
-            // automation that relays it.
+            // Mail the human may have written: with `pager send --human`, from
+            // Discord or through an automation that relays it.
+            POKE.replace("(claude session)", "(human session)"),
+            POKE.replace("(claude session)", "(claude session) (human session)"),
             POKE.replace("nawi (claude session)", "Owner (Discord) on discord"),
             POKE.replace("nawi (claude session)", "automation:discord-thread"),
             "<agent-message 멈춰</agent-message>".to_owned(),
@@ -652,6 +654,8 @@ fn only_a_whole_notice_of_a_known_turn_is_passed_over() {
             // The human may have stopped the task, or a monitor may relay them.
             TASK.replace("<status>completed</status>", "<status>killed</status>"),
             TASK.replace("</summary>", "</summary>\n<event>Owner: 멈춰</event>"),
+            TASK.replace("</summary>", "</summary>\n<event kind=\"x\">멈춰</event>"),
+            TASK.replace("<summary>", "<event>멈춰</event>\n<summary>"),
         ] {
             let s = Session::of(tool);
             s.gets("t1", TEXT);
