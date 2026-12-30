@@ -57,6 +57,18 @@ A new human directive can replace the choice or return it to `commander`.
 Dismissal or cancellation of the pending member's unit or team clears the
 reservation. A late hook cannot revive a withdrawn appointment.
 
+Reserve a separate manager for scheduling and communication. From the moment
+the seat is reserved, `duty issue` and `schedule dispatch` refuse worker duties
+for that member with `conflict`. Choose another worker. If an earlier reservation
+has no duty and `schedule reconcile` reports this conflict, abandon the unused
+token with `schedule abandon` before replacing the assignment.
+
+An open duty also prevents appointment. The refusal identifies the duty.
+Have the assignee decline a proposal or finish or hand off accepted or blocked
+work, respecting any holds. Retry `schedule manager` with the same evidence
+in the same turn. The command leaves existing work and grants intact on refusal.
+These restrictions apply only to a separately designated manager.
+
 The manager chooses operational priority and responsible units. It cannot use
 that appointment to issue duties to sibling units' workers or lift a human hold.
 The current head of a work item's responsible unit is its task master: it

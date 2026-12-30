@@ -87,11 +87,7 @@ pub(super) fn pick_title(
 
 /// The team's seated Schedule manager keeps 황문시랑 whatever seat it holds.
 pub(super) fn holds_liaison_title(st: &State, member: &Member) -> bool {
-    member.title == titles::LIAISON
-        && st
-            .schedules
-            .get(&member.team)
-            .is_some_and(|registration| registration.manager.as_deref() == Some(&member.id))
+    member.title == titles::LIAISON && authz::is_designated_manager(st, member)
 }
 
 /// The Schedule manager's title goes to `to`; `from`, if it still carries

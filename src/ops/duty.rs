@@ -55,6 +55,12 @@ pub fn duty_issue(
     let m = find_member(st, assignee)?.clone();
     below(st, &a, &m)?;
     authz::require(st, &a.id, Verb::Assign, &spec.scope)?;
+    if authz::is_designated_manager(st, &m) {
+        return refuse(
+            Reason::Conflict,
+            "황문시랑 manages the Schedule and relays messages. Assign this duty to another worker.",
+        );
+    }
     spec.require_terms()?;
     let scope = scope::normalize_list(&spec.scope)?;
     let source = spec.verified_source()?;

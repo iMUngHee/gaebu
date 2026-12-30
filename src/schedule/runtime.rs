@@ -151,6 +151,17 @@ pub fn set_manager(
                     "choose an active subordinate with a pending or bound seat",
                 ));
             }
+            if let Some(duty) = st.duties.values().find(|d| d.assignee == id && d.status.is_open()) {
+                let action = if duty.status == DutyStatus::Proposed {
+                    "Decline the proposal"
+                } else {
+                    "Finish or hand off the work"
+                };
+                return Err(conflict(format!(
+                    "Cannot appoint 황문시랑 while duty {} is open. {action}, then retry schedule manager in this turn with the same evidence.",
+                    duty.id
+                )));
+            }
             // A repeat of the same words must not mint the grant again.
             let repeat =
                 st.root_actions

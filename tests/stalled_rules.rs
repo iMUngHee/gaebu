@@ -672,15 +672,6 @@ fn routing_and_key() {
     assert_eq!(w.of(Kind::IdleAfterStop)[0].report_to, Recipient::Human);
     *w.pager.hosts.borrow_mut() = Some(Hosts::all(HostStatus::Live));
 
-    // The manager is never told about its own rest.
-    let clerk_duty = w.accepted("clerk");
-    let about_clerk = w
-        .of(Kind::IdleAfterStop)
-        .into_iter()
-        .find(|f| f.subject == clerk_duty)
-        .unwrap();
-    assert_eq!(alias_of(&about_clerk.report_to), "boss");
-
     // The assignee works again and stops again: a new finding.
     w.prompts("aide", 25);
     w.stops("aide", 20);
@@ -715,6 +706,26 @@ fn routing_and_key() {
         .unwrap();
     assert_eq!(rebound.since, again.since);
     assert_ne!(rebound.key, again.key);
+}
+
+#[test]
+fn a_manager_with_a_legacy_duty_is_never_told_about_its_own_rest() {
+    let w = World::new();
+    let duty = w.accepted("clerk");
+    // Older stores can contain duties that predate the manager restriction.
+    w.schedule();
+    w.manager("clerk");
+    w.stops("clerk", 40);
+    let report = || {
+        w.of(Kind::IdleAfterStop)
+            .into_iter()
+            .find(|f| f.subject == duty)
+            .unwrap()
+            .report_to
+    };
+    assert_eq!(alias_of(&report()), "boss");
+    w.gone("boss");
+    assert_eq!(report(), Recipient::Human);
 }
 
 #[test]
