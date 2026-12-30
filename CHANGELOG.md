@@ -9,6 +9,26 @@ Each entry says what changed for someone running Gaebu: commands, refusals,
 cards, state, the mod. It also says whether an older binary can still read
 the state, and anything to do after upgrading.
 
+## 0.11.1 — 2026-12-31
+
+An older binary reads this version's state. Restart Claude Code sessions to
+load the new mod.
+
+### Fixed
+
+- The mod follows the session. After `/clear`, `/resume` or `/branch` the
+  band, the pane and the status line kept the old seat, and a prompt could
+  carry the old session's duties (5789686).
+- A failed read warns once that the card in the prompt is stale. Repeated
+  failures used to add a line each, and some left an old card with no warning
+  (f972d43).
+- Windows: directories are flushed, so a power loss no longer brings back
+  deleted archive files or loses renamed ones. A home on a network share
+  works without it (2e8f941).
+- Windows: `scripts/install.ps1` replaces a running `gaebu.exe`, and a failed
+  build stops it. It used to install the previous build and report success
+  (75b1527).
+
 ## 0.11.0 — 2026-12-24
 
 ### Added
