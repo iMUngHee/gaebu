@@ -510,47 +510,41 @@ fn manager_cannot_receive_a_duty_from_an_earlier_reservation() {
 }
 
 #[test]
-fn manager_appointment_can_retry_in_the_same_turn_after_a_duty_ends() {
+fn manager_appointment_preserves_held_work_and_rejects_new_work() {
     let f = Fixture::new();
     let item = f.add("build", &[]);
+    let next = f.add("test", &[]);
     let work = f.dispatch(&item, "build").unwrap();
     let duty = work["duty"].as_str().unwrap();
-    let words = "worker manages the Schedule";
-    f.says(words);
-    let appoint = || {
-        schedule::set_manager(
-            &f.store,
-            &f.root,
-            "worker",
+    schedule::transaction(&f.store, &f.root, |st, actor| {
+        ops::grant(
+            st,
+            now_ms(),
+            actor,
+            &f.worker_id,
+            &[Verb::Assign],
             &["src/**".into()],
-            words,
-            false,
         )
-    };
-    let refused = |next: &str| {
-        let error = appoint().unwrap_err();
-        assert_eq!(error.reason, Reason::Conflict);
-        assert!(error.message.contains(duty));
-        assert!(error.message.contains(next));
-        assert_eq!(f.manager_evidence(), "none");
-    };
-    refused("Decline");
-    schedule::transaction(&f.store, &f.worker, |st, actor| {
-        ops::duty_respond(st, now_ms(), actor, duty, None, true, None)
     })
     .unwrap();
-    let progress = |status, note| {
-        schedule::transaction(&f.store, &f.worker, |st, actor| {
-            ops::duty_progress(st, now_ms(), actor, duty, status, Some(note))
-        })
+    let words = "hold this work until review";
+    f.says(words);
+    schedule::hold_item(&f.store, &f.root, &item, "review", words, false).unwrap();
+    let held = fs::read(&f.path).unwrap();
+    let before = f.store.read_current().unwrap();
+    let result = f
+        .seat_manager("worker", &[], "worker manages the Schedule")
         .unwrap();
-    };
-    refused("hand off");
-    progress(DutyStatus::Blocked, "need a reviewer");
-    refused("hand off");
-    progress(DutyStatus::HandedOff, "next worker has the review notes");
-    appoint().unwrap();
+    assert_eq!(result["open_duties"], json!([duty]));
     assert_eq!(f.title_of("worker-session"), "황문시랑");
+    let after = f.store.read_current().unwrap();
+    assert_eq!(after.duties, before.duties);
+    assert_eq!(after.grants, before.grants);
+    assert_eq!(fs::read(&f.path).unwrap(), held);
+    assert_eq!(
+        f.dispatch(&next, "test").unwrap_err().reason,
+        Reason::Conflict
+    );
 }
 
 #[test]

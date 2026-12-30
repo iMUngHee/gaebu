@@ -151,17 +151,6 @@ pub fn set_manager(
                     "choose an active subordinate with a pending or bound seat",
                 ));
             }
-            if let Some(duty) = st.duties.values().find(|d| d.assignee == id && d.status.is_open()) {
-                let action = if duty.status == DutyStatus::Proposed {
-                    "Decline the proposal"
-                } else {
-                    "Finish or hand off the work"
-                };
-                return Err(conflict(format!(
-                    "Cannot appoint 황문시랑 while duty {} is open. {action}, then retry schedule manager in this turn with the same evidence.",
-                    duty.id
-                )));
-            }
             // A repeat of the same words must not mint the grant again.
             let repeat =
                 st.root_actions
@@ -192,11 +181,22 @@ pub fn set_manager(
         ops::move_liaison_title(st, previous.as_deref(), selected.as_deref());
         ops::root_done(st, now_ms(), &evidence, key, &team);
         let manager = selected.as_deref().unwrap_or(&actor.member);
-        Ok(json!({
+        let mut result = json!({
             "manager": selected,
             "mode": if selected.is_some() { "delegated" } else { "commander" },
             "binding": st.members[manager].binding.state,
-        }))
+        });
+        if let Some(id) = &selected {
+            let open: Vec<_> = st.duties.values()
+                .filter(|d| d.assignee == *id && d.status.is_open())
+                .map(|d| &d.id)
+                .collect();
+            if !open.is_empty() {
+                result["open_duties"] = json!(open);
+                result["next_action"] = json!("보류 중인 소임은 그대로 두세요. 대장군은 나머지 소임을 다른 사람에게 넘기거나 gaebu duty cancel로 거두세요.");
+            }
+        }
+        Ok(result)
     })
 }
 

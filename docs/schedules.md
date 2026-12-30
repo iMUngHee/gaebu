@@ -63,11 +63,10 @@ for that member with `conflict`. Choose another worker. If an earlier reservatio
 has no duty and `schedule reconcile` reports this conflict, abandon the unused
 token with `schedule abandon` before replacing the assignment.
 
-An open duty also prevents appointment. The refusal identifies the duty.
-Have the assignee decline a proposal or finish or hand off accepted or blocked
-work, respecting any holds. Retry `schedule manager` with the same evidence
-in the same turn. The command leaves existing work and grants intact on refusal.
-These restrictions apply only to a separately designated manager.
+Appointment succeeds even with open duties. When any remain, both output
+modes list proposed, accepted and blocked duty IDs in `open_duties`.
+`next_action` tells the commander to reassign the work or use `gaebu duty cancel`,
+respecting holds. The appointment leaves existing duties and holds intact.
 
 The manager chooses operational priority and responsible units. It cannot use
 that appointment to issue duties to sibling units' workers or lift a human hold.

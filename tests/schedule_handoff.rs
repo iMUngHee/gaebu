@@ -1100,6 +1100,112 @@ fn handoff_cli_child() {
     );
 }
 
+fn cli_as_root_b(store: &Store, args: &[&str]) -> String {
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--ignored", "--exact", "handoff_cli_child", "--nocapture"])
+        .env("GAEBU_HOME", store.home())
+        .env(
+            "GAEBU_HANDOFF_CLI_ARGS",
+            serde_json::to_string(&args).unwrap(),
+        )
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap()
+}
+
+#[test]
+fn manager_appointment_reports_open_duties_in_both_cli_modes() {
+    let f = Fixture::new();
+    f.offer(1);
+    f.adopt(1).unwrap();
+    let team = &f.teams[1];
+    let issue = |key| {
+        let item = f
+            .call(
+                1,
+                "schedule_add",
+                json!({"title":key,"scope":["src/**"],"owner_bu":team.bu}),
+            )
+            .unwrap();
+        let args = f.dispatch_args(1, item["item"]["id"].as_str().unwrap(), key);
+        f.call(1, "schedule_dispatch", args).unwrap()["duty"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let proposed = issue("proposed");
+    let accepted = issue("accepted");
+    let blocked = issue("blocked");
+    let ended = issue("ended");
+    schedule::transaction(&f.store, &team.worker, |st, actor| {
+        for duty in [&accepted, &blocked] {
+            ops::duty_respond(st, now_ms(), actor, duty, None, true, None)?;
+        }
+        ops::duty_respond(st, now_ms(), actor, &ended, None, false, Some("declined"))?;
+        ops::duty_progress(
+            st,
+            now_ms(),
+            actor,
+            &blocked,
+            DutyStatus::Blocked,
+            Some("needs review"),
+        )
+    })
+    .unwrap();
+
+    let words = "worker-b manages the Schedule";
+    f.prompt(1, words);
+    let mut args = vec![
+        "gaebu",
+        "schedule",
+        "manager",
+        "worker-b",
+        "--scope",
+        "src/**",
+        "--evidence",
+        words,
+    ];
+    let before = f.store.read_current().unwrap();
+    let plain = cli_as_root_b(&f.store, &args);
+    for id in [&proposed, &accepted, &blocked] {
+        assert!(plain.contains(id), "{plain}");
+    }
+    assert!(!plain.contains(&ended));
+    assert!(plain.contains("다른 사람에게") && plain.contains("duty cancel"));
+    args.insert(1, "--json");
+    let output = cli_as_root_b(&f.store, &args);
+    let result: Value =
+        serde_json::from_str(output.lines().find(|line| line.starts_with('{')).unwrap()).unwrap();
+    assert_eq!(result["manager"], team.worker_id);
+    let mut expected = [&proposed, &accepted, &blocked];
+    expected.sort();
+    assert_eq!(result["open_duties"], json!(expected));
+    assert!(
+        result["next_action"]
+            .as_str()
+            .unwrap()
+            .contains("duty cancel")
+    );
+    assert_eq!(f.store.read_current().unwrap().duties, before.duties);
+    schedule::transaction(&f.store, &team.worker, |st, actor| {
+        ops::duty_progress(st, now_ms(), actor, &accepted, DutyStatus::Done, None)
+    })
+    .unwrap();
+    schedule::transaction(&f.store, &team.root, |st, actor| {
+        ops::duty_cancel(st, now_ms(), actor, &blocked, "reassign")
+    })
+    .unwrap();
+    let after = f.store.read_current().unwrap();
+    assert_eq!(after.duties[&accepted].status, DutyStatus::Done);
+    assert_eq!(after.duties[&blocked].status, DutyStatus::Cancelled);
+}
+
 #[test]
 fn adopt_twice_is_existing() {
     let f = Fixture::new();
@@ -1116,22 +1222,7 @@ fn adopt_twice_is_existing() {
         "adopt",
         f.teams[0].id.as_str(),
     ];
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--ignored", "--exact", "handoff_cli_child", "--nocapture"])
-        .env("GAEBU_HOME", f.store.home())
-        .env(
-            "GAEBU_HANDOFF_CLI_ARGS",
-            serde_json::to_string(&args).unwrap(),
-        )
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(String::from_utf8_lossy(&output.stdout).contains("\"existing\":true"));
+    assert!(cli_as_root_b(&f.store, &args).contains("\"existing\":true"));
     let after = f.store.read_current().unwrap();
     assert_eq!(fs::read(&f.path).unwrap(), document);
     assert_eq!(before.schedules, after.schedules);

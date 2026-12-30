@@ -709,10 +709,9 @@ fn routing_and_key() {
 }
 
 #[test]
-fn a_manager_with_a_legacy_duty_is_never_told_about_its_own_rest() {
+fn a_manager_with_an_existing_duty_is_never_told_about_its_own_rest() {
     let w = World::new();
     let duty = w.accepted("clerk");
-    // Older stores can contain duties that predate the manager restriction.
     w.schedule();
     w.manager("clerk");
     w.stops("clerk", 40);
