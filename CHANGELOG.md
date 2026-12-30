@@ -18,12 +18,15 @@ the state, and anything to do after upgrading.
   and the commander schedules until the target session confirms its seat.
   No second instruction is needed. The command reports the seat's
   `binding` (e108969).
+- The mod shows a reserved 황문시랑 alongside the work counts. Rebinding the
+  seat repeatedly keeps the appointment for the last alias to confirm.
 
 ### Compatibility
 
 - Older binaries can read the state. Upgrade all sessions before using this
   feature: an older commander cannot schedule while the manager is pending.
-  Copy the updated `rules/gaebu.md` to wherever agents load it.
+  Copy the updated `rules/gaebu.md` to wherever agents load it and restart
+  Claude Code sessions to load the new mod.
 
 ## 0.11.1 — 2026-12-31
 

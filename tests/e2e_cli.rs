@@ -399,23 +399,79 @@ fn pending_manager_cannot_take_over_after_removal_or_replacement() {
 }
 
 #[test]
+fn pending_manager_follows_the_seat_across_two_rebinds() {
+    let (_guard, _dir, store) = setup();
+    let pager = FakePager::new(&[
+        ("s-gapu", "gapu"),
+        ("s-nawi", "nawi"),
+        ("s-bepo", "bepo"),
+        ("s-dori", "dori"),
+        ("s-maru", "maru"),
+    ]);
+    let _project = form_with_pending_manager(&store, &pager);
+    pager.as_session("s-nawi");
+    session_start(&store, &pager, "s-nawi");
+    let initial = store.read().unwrap();
+    let seat = gaebu::authz::member_for_session(&initial, "s-nawi").unwrap();
+    let add = ["schedule", "add", "--title", "next", "--scope", "src/**"];
+    assert_eq!(gaebu(&pager, &add), 0);
+    pager.as_session("s-gapu");
+    for (from, to) in [("nawi", "dori"), ("dori", "maru")] {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let words = format!("rebind {from} to {to}");
+        user_says(&store, "s-gapu", &words);
+        assert_eq!(
+            gaebu(
+                &pager,
+                &["rebind", from, "--alias", to, "--evidence", &words]
+            ),
+            0
+        );
+        let st = store.read().unwrap();
+        let view = gaebu::schedule_view::view(&store, &st, &seat.team).unwrap();
+        assert_eq!(view["manager"]["member"], seat.id);
+        assert_eq!(view["manager"]["alias"], to);
+        assert_eq!(view["manager"]["state"], "pending");
+        assert_eq!(gaebu(&pager, &add), 0);
+    }
+    pager.as_session("s-dori");
+    session_start(&store, &pager, "s-dori");
+    assert_ne!(gaebu(&pager, &add), 0);
+    pager.as_session("s-maru");
+    session_start(&store, &pager, "s-maru");
+    let st = store.read().unwrap();
+    let final_seat = gaebu::authz::member_for_session(&st, "s-maru").unwrap();
+    assert_eq!(final_seat.id, seat.id);
+    assert_eq!(final_seat.title, gaebu::titles::LIAISON);
+    assert_eq!(gaebu(&pager, &add), 0);
+    pager.as_session("s-gapu");
+    assert_ne!(gaebu(&pager, &add), 0);
+}
+
+#[test]
+fn cancelling_the_pending_managers_unit_clears_the_reservation() {
+    let (_guard, _dir, store) = setup();
+    let pager = FakePager::new(&[("s-gapu", "gapu"), ("s-nawi", "nawi"), ("s-bepo", "bepo")]);
+    let _project = form_with_pending_manager(&store, &pager);
+    assert_eq!(gaebu(&pager, &["bu", "open", "--head", "nawi"]), 0);
+    let st = store.read().unwrap();
+    let seat = gaebu::authz::seat_for_alias(&st, "nawi").unwrap();
+    let view = || gaebu::schedule_view::view(&store, &store.read().unwrap(), &seat.team).unwrap();
+    assert_eq!(view()["manager"]["state"], "pending");
+    assert_eq!(gaebu(&pager, &["bu", "cancel", &seat.bu]), 0);
+    assert_eq!(view()["manager"]["mode"], "commander");
+}
+
+#[test]
 fn ending_the_pending_manager_seat_clears_the_reservation() {
     for args in [
         &["dismiss", "nawi", "--evidence", "dismiss nawi"][..],
-        &[
-            "rebind",
-            "nawi",
-            "--alias",
-            "dori",
-            "--evidence",
-            "replace nawi with dori",
-        ],
         &["cancel-team", "gaebu", "--evidence", "cancel gaebu"],
     ] {
         let (_guard, _dir, store) = setup();
         let pager = FakePager::new(&[("s-gapu", "gapu"), ("s-nawi", "nawi"), ("s-bepo", "bepo")]);
         let _project = form_with_pending_manager(&store, &pager);
-        // A dismissal, rebind or cancellation needs a later timestamp than assignment.
+        // A dismissal or cancellation needs a later timestamp than assignment.
         std::thread::sleep(std::time::Duration::from_millis(5));
         user_says(&store, "s-gapu", args.last().unwrap());
         assert_eq!(gaebu(&pager, args), 0);

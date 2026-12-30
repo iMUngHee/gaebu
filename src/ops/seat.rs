@@ -107,7 +107,7 @@ pub fn bind_own_seat(
     Ok(())
 }
 
-/// A reservation names the pending occupant. A different alias must not inherit it.
+/// The reservation follows the seat through rebinds and ends with the seat.
 pub(super) fn cancel_pending_manager(st: &mut State, member: &str) {
     let seat = &st.members[member];
     if seat.binding.state == BindingState::Pending
@@ -192,7 +192,6 @@ pub(super) fn rebind(
     st.outbox
         .retain(|n| !(n.to_member == member && n.target == left));
     if left != alias {
-        cancel_pending_manager(st, member);
         let team = st.members[member].team.clone();
         freed(st, now, ev, &left, &team);
     }
