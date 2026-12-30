@@ -416,6 +416,9 @@ function sessionWorld(on: On) {
     id: 'alpha',
     seated: ['alpha'],
     refusesLoad: false,
+    /** The reads that fail, and the number a text card that is read now carries. */
+    failing: [] as ('json' | 'text' | 'board')[],
+    edition: 1,
     /** Set to hold every card read of that session until the test lets it go. */
     held: {} as Record<string, Promise<void>>,
     calls: [] as string[],
@@ -439,11 +442,13 @@ function sessionWorld(on: On) {
   on('process.run', async (_, e) => {
     const argv = (e as { argv: string[] }).argv
     w.calls.push(argv.join(' '))
+    const read = argv.includes('board') ? 'board' : !argv.includes('me') ? null : argv.includes('--json') ? 'json' : 'text'
+    if (read && w.failing.includes(read)) return ran(JSON.stringify({ reason: 'busy', message: 'state lock timed out' }), 1)
     if (!argv.includes('me')) return defaultRun(argv)
     const session = String(argv[argv.indexOf('--session') + 1])
     await w.held[session]
     if (!w.seated.includes(session)) return ran(JSON.stringify({ reason: 'not_member', message: 'session has no member' }), 1)
-    return argv.includes('--json') ? ran(JSON.stringify({ ...CARD, alias: session, chain: [`좌장군부 속관 주부 ${session}`] })) : ran(`[개부] ${session} card`)
+    return argv.includes('--json') ? ran(JSON.stringify({ ...CARD, alias: session, chain: [`좌장군부 속관 주부 ${session}`] })) : ran(`[개부] ${session} card ${w.edition}`)
   })
   return w
 }
@@ -514,6 +519,50 @@ test('an id that moves with no event is noticed within a second', async ($, on) 
   await w.clock.advance(1_000)
   expect(await bandText($)).toContain('주부 beta')
   expect(await cardSection($)).toContain('beta card')
+})
+
+test('failed card reads mark the last card stale once, until a read succeeds', async ($, on) => {
+  const w = sessionWorld(on)
+  on('prompt.submit', (_, e) => e)
+  /** What the next prompt carries when these reads fail: how many warnings, and which card. */
+  const promptAfter = async (...failing: typeof w.failing) => {
+    w.failing = failing
+    w.edition += 1
+    await $.prompt.submit({ text: 'x', origin: { kind: 'unclassified' } } as never)
+    const section = (await cardSection($)) ?? ''
+    return [section.match(/\[STALE\]/g)?.length ?? 0, section.match(/alpha card \d+/)?.[0]]
+  }
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  expect(await promptAfter()).toEqual([0, 'alpha card 2'])
+
+  expect([await promptAfter('json'), await promptAfter('text'), await promptAfter('text'), await promptAfter('text')])
+    .toEqual([[1, 'alpha card 2'], [1, 'alpha card 2'], [1, 'alpha card 2'], [1, 'alpha card 2']])
+  expect(await bandText($)).toContain('[PARTIAL]')
+
+  expect(await promptAfter()).toEqual([0, 'alpha card 7'])
+  expect(await bandText($)).not.toContain('[')
+})
+
+test('a card is current when only the board could not be read', async ($, on) => {
+  const w = sessionWorld(on)
+  w.failing = ['board']
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  expect(await bandText($)).toContain('[PARTIAL]')
+  expect(await cardSection($)).toContain('alpha card 1')
+  expect(await cardSection($)).not.toContain('[STALE]')
+})
+
+test('a first card read that fails puts nothing in the prompt', async ($, on) => {
+  const w = sessionWorld(on)
+  w.failing = ['json']
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  expect(await cardSection($)).toBeUndefined()
+  w.failing = ['text']
+  await w.clock.advance(30_000)
+  expect(await cardSection($)).toBeUndefined()
+  w.failing = []
+  await w.clock.advance(30_000)
+  expect(await cardSection($)).toContain('alpha card 1')
 })
 
 const SCHEDULE = {

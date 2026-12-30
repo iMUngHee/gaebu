@@ -166,7 +166,8 @@ The mod in `mod/` adds the card as a system prompt section, records
 composer-stamped prompts as stronger evidence, and shows a roster pane
 (`/gaebu`), a band line above the prompt and a status line. When `/clear`,
 `/resume` or `/branch` changes the session id, all of them drop the old
-session's card at once and read the new one's. While its
+session's card at once and read the new one's. When a later read of the card
+fails, the section keeps the last one under a single `[STALE]` line. While its
 `prompt.compose` hook reports adding the section, the shell hook sends only a
 one-line card. On a machine with managed settings, or in Team and Enterprise
 organizations, `cc-plugin-sec-default` passes `prompt.compose` on past
