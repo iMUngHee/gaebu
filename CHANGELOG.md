@@ -20,6 +20,18 @@ the state, and anything to do after upgrading.
   `binding` (e108969).
 - The mod shows a reserved 황문시랑 alongside the work counts. Rebinding the
   seat repeatedly keeps the appointment for the last alias to confirm.
+- The human's words stay valid when a pager poke, a background task's report or
+  a peer's message reaches the turn after them. Before, the next root
+  directive was refused with `no_user_evidence` and the human had to repeat
+  the instruction. Words are still refused after the human writes again,
+  interrupts, or the turn ends. They are also refused after mail from Discord,
+  a monitor's event or a stopped task's report, which may carry their own later
+  word. With pager 0.14.1 or later that includes mail they send from inside an
+  agent's session with `pager send --human`.
+- A `<cross-session-message>`, a `<teammate-message>`, and a
+  `<task-notification>` or `<side-sessions-event>` with attributes are no longer
+  taken for the human's prompt, in earlier logs as well. A prompt of theirs that
+  mentions one of these tags needs the mod's composer record to count.
 
 ### Compatibility
 

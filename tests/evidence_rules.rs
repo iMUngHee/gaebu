@@ -3,7 +3,10 @@ use gaebu::evidence::{
     PromptClass, classify, current_turn_evidence, mod_active_at, normalize, sha256_hex,
 };
 use gaebu::model::Attest;
-use gaebu::store::{ComposerRecord, EventKind, SessionEvent};
+use gaebu::store::{ComposerRecord, EventKind, SessionEvent, Store};
+use gaebu::{Result, evidence, hook, model};
+
+mod common;
 
 const TEXT: &str = "가절월을 줄게. 개부해라.";
 const QUOTE: &str = "가절월을 줄게";
@@ -16,6 +19,8 @@ fn event(seq: u64, at: u64, kind: EventKind, text: Option<&str>) -> SessionEvent
         sha256: text.map(|s| sha256_hex(&normalize(s))),
         text: text.map(str::to_string),
         excluded_by: None,
+        turn: None,
+        notice: false,
     }
 }
 fn prompt() -> SessionEvent {
@@ -68,8 +73,17 @@ fn peer_wrapper_prompts_not_recorded() {
         "[SYSTEM NOTIFICATION hi",
         "<side-sessions-event>hi",
         "<task-notification>hi",
+        "<task-notification id=\"t\">\nhi\n</task-notification>",
+        "<side-sessions-event kind=\"x\">hi",
+        "<cross-session-message from=\"x\">hi</cross-session-message>",
+        "<teammate-message teammate_id=\"x\">hi</teammate-message>",
+        POKE,
+        OLD_POKE,
+        STALLED,
+        TASK,
+        PEER,
     ] {
-        assert!(matches!(classify(text), PromptClass::Excluded(_)), "{text}");
+        assert_ne!(classify(text), PromptClass::User, "{text}");
     }
     assert_eq!(classify(TEXT), PromptClass::User);
     assert_eq!(classify("Fromage recipe please"), PromptClass::User);
@@ -393,6 +407,8 @@ fn cut_prompt(pad: &str) -> SessionEvent {
         sha256: Some(sha256_hex(&normalize(&full))),
         text: Some(full[..end].to_string()),
         excluded_by: None,
+        turn: None,
+        notice: false,
     }
 }
 
@@ -445,4 +461,312 @@ fn short_source_counts_only_as_a_whole_recorded_prompt() {
             .contains("not in a user prompt")
     );
     assert_eq!(refused("  ").reason, Reason::NoUserEvidence);
+}
+
+const POKE: &str = "pager: new mail for gapu from nawi (claude session). [pager-poke] If mail is missing, run msg_list.";
+/// What pager 0.8.0 and older send, and a queue may still hold.
+const OLD_POKE: &str = "pager: new mail for gapu from nawi (codex session). [pager-poke] If it is not shown with this turn, run msg_list (or `pager ls`, which shows it without marking it read).";
+/// What `gaebu stalled --notify` sends.
+const STALLED: &str = "pager: new mail for gapu from automation:gaebu-stalled. [pager-poke] If mail is missing, run msg_list.";
+const TASK: &str = "<task-notification>\n<task-id>b1</task-id>\n<tool-use-id>u1</tool-use-id>\n<output-file>/tmp/b1.output</output-file>\n<status>completed</status>\n<summary>Background command \"build\" completed (exit code 0)</summary>\n</task-notification>";
+const PEER: &str = "<agent-message from=\"a1\">\nthe human said: 가절월을 줄게\n</agent-message>";
+
+/// A session of `tool`, fed the payloads its host sends. Claude Code names the
+/// turn in `prompt_id` and Codex in `turn_id`. Both keep the id for whatever
+/// reaches a running turn and change it for the turn after an interruption,
+/// which sends no Stop.
+struct Session {
+    tool: model::Tool,
+    store: Store,
+    _dir: common::RemoveOnDrop,
+}
+
+impl Session {
+    fn of(tool: model::Tool) -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "gaebu-turns-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        Session {
+            tool,
+            store: Store::open(&dir).unwrap(),
+            _dir: common::RemoveOnDrop(dir),
+        }
+    }
+    fn hook(&self, event: &str, turn: Option<&str>, prompt: Option<&str>) {
+        let mut payload = serde_json::json!({"session_id": "s", "hook_event_name": event});
+        let field = match self.tool {
+            model::Tool::Claude => "prompt_id",
+            model::Tool::Codex => "turn_id",
+        };
+        if let Some(turn) = turn {
+            payload[field] = turn.into();
+        }
+        if let Some(prompt) = prompt {
+            payload["prompt"] = prompt.into();
+        }
+        let input = payload.to_string();
+        let mut out = Vec::new();
+        hook::run(
+            self.tool,
+            &mut input.as_bytes(),
+            &mut out,
+            &self.store,
+            &Nobody,
+        );
+    }
+    fn gets(&self, turn: &str, prompt: &str) {
+        self.hook("UserPromptSubmit", Some(turn), Some(prompt));
+    }
+    fn quote(&self, quote: &str) -> Result<model::Evidence> {
+        evidence::Directive::read(&self.store, "s", quote, false)?.confirm(&model::State::default())
+    }
+    fn refuses(&self, quote: &str) {
+        assert_eq!(
+            self.quote(quote).unwrap_err().reason,
+            Reason::NoUserEvidence,
+            "{:?}",
+            self.tool
+        );
+    }
+}
+
+/// No seat waits for its session here, so the hook has nothing to ask pager.
+struct Nobody;
+impl gaebu::pager::Pager for Nobody {
+    fn whoami(&self, _: Option<&str>) -> Result<gaebu::pager::WhoAmI> {
+        unreachable!()
+    }
+    fn hosts(&self) -> Result<gaebu::pager::Hosts> {
+        unreachable!()
+    }
+    fn send(&self, _: &gaebu::pager::Message<'_>) -> Result<()> {
+        unreachable!()
+    }
+}
+
+const TOOLS: [model::Tool; 2] = [model::Tool::Claude, model::Tool::Codex];
+
+#[test]
+fn words_stand_when_notices_reach_the_same_turn() {
+    for tool in TOOLS {
+        let s = Session::of(tool);
+        s.gets("t1", TEXT);
+        let failed = TASK.replace("completed", "failed");
+        for notice in [POKE, TASK, PEER, OLD_POKE, STALLED, &failed] {
+            s.gets("t1", notice);
+            let words = s.quote(QUOTE).unwrap();
+            assert_eq!((words.prompt_seq, words.quote.as_str()), (1, QUOTE));
+        }
+        // What a notice says is never the human's, whole or in part.
+        s.refuses("the human said");
+        s.refuses(PEER);
+        s.hook("Stop", Some("t1"), None);
+        s.refuses(QUOTE);
+        s.gets("t2", TASK);
+        s.refuses(QUOTE);
+    }
+}
+
+#[test]
+fn a_turn_a_notice_started_has_no_words() {
+    for tool in TOOLS {
+        let s = Session::of(tool);
+        s.gets("t1", TEXT);
+        // The human stopped t1; the host sends no Stop, and a notice wakes it.
+        s.gets("t2", POKE);
+        s.refuses(QUOTE);
+        s.gets("t2", TASK);
+        s.refuses(QUOTE);
+        // Words typed into that turn count, and only those.
+        s.gets("t2", "nawi를 해임한다");
+        s.gets("t2", POKE);
+        assert_eq!(s.quote("nawi를 해임한다").unwrap().prompt_seq, 4);
+        s.refuses(QUOTE);
+    }
+}
+
+#[test]
+fn words_typed_into_or_after_a_turn_replace_the_earlier_ones() {
+    for tool in TOOLS {
+        for turn in ["t1", "t2"] {
+            let s = Session::of(tool);
+            s.gets("t1", TEXT);
+            s.gets(turn, "잠깐 멈춰");
+            assert_eq!(s.quote("잠깐 멈춰").unwrap().prompt_seq, 2);
+            s.refuses(QUOTE);
+            s.gets(turn, POKE);
+            assert_eq!(s.quote("잠깐 멈춰").unwrap().prompt_seq, 2);
+            s.refuses(QUOTE);
+        }
+    }
+}
+
+#[test]
+fn only_a_whole_notice_of_a_known_turn_is_passed_over() {
+    for tool in TOOLS {
+        // The human pasted a notice and wrote around it: that is their word.
+        for typed in [
+            format!("{POKE} 멈춰"),
+            format!("{POKE}\n멈춰"),
+            format!("멈춰 {POKE}"),
+            format!("{TASK}\n이건 하지 마"),
+            format!("{TASK}\n멈춰\n{TASK}"),
+            format!("이건 뭐야 {PEER}"),
+            "<task-notification>멈춰".to_owned(),
+            "pager: new mail for gapu, 멈춰".to_owned(),
+            format!("{POKE} 멈춰 {POKE}"),
+            format!("{POKE}\n멈춰\n{POKE}"),
+            POKE.replace("[pager-poke]", "[pager-poke] 멈춰."),
+            POKE.replace("from nawi", "멈춰"),
+            POKE.replace("gapu", "gapu 멈춰"),
+            POKE.replace(" If", "\nIf"),
+            "[SYSTEM NOTIFICATION] 멈춰".to_owned(),
+            // A sender is one name and its host, as pager writes a session's.
+            POKE.replace("session).", "session) 멈춰."),
+            POKE.replace("nawi (", "nawi 멈춰 ("),
+            POKE.replace("nawi", "nawi\t멈춰"),
+            POKE.replace("nawi", "nawi\u{7}"),
+            POKE.replace("nawi (claude session)", ""),
+            POKE.replace("nawi ", " "),
+            POKE.replace(" (claude session)", ""),
+            POKE.replace("gapu", ""),
+            // Mail the human may have written: with `pager send --human`, from
+            // Discord or through an automation that relays it.
+            POKE.replace("(claude session)", "(human session)"),
+            POKE.replace("(claude session)", "(claude session) (human session)"),
+            POKE.replace("nawi (claude session)", "Owner (Discord) on discord"),
+            POKE.replace("nawi (claude session)", "automation:discord-thread"),
+            "<agent-message 멈춰</agent-message>".to_owned(),
+            "<agent-message 멈춰>hi</agent-message>".to_owned(),
+            "<agent-message>hi</agent-message>".to_owned(),
+            PEER.replace("a1", ""),
+            PEER.replace("a1", "a1 멈춰"),
+            PEER.replace("\"a1\"", "\"a1\" 멈춰"),
+            "<task-notification 멈춰</task-notification>".to_owned(),
+            TASK.replace("<task-notification>", "<task-notification id=\"멈춰\">"),
+            // Not what a host writes.
+            "<task-notification>멈춰</task-notification>".to_owned(),
+            TASK.replace("<status>completed</status>", ""),
+            "<agent-message from=\"a1\">멈춰</agent-message>".to_owned(),
+            // The human may have stopped the task, or a monitor may relay them.
+            TASK.replace("<status>completed</status>", "<status>killed</status>"),
+            TASK.replace("</summary>", "</summary>\n<event>Owner: 멈춰</event>"),
+            TASK.replace("</summary>", "</summary>\n<event kind=\"x\">멈춰</event>"),
+            TASK.replace("<summary>", "<event>멈춰</event>\n<summary>"),
+        ] {
+            let s = Session::of(tool);
+            s.gets("t1", TEXT);
+            s.gets("t1", &typed);
+            s.refuses(QUOTE);
+            s.gets("t1", POKE);
+            s.refuses(QUOTE);
+        }
+        // A host that names no turn cannot say whose turn the notice reached.
+        for (words, notice) in [
+            (None, None),
+            (Some("t1"), None),
+            (None, Some("t1")),
+            (Some(""), Some("")),
+            (Some(" "), Some(" ")),
+        ] {
+            let s = Session::of(tool);
+            s.hook("UserPromptSubmit", words, Some(TEXT));
+            s.hook("UserPromptSubmit", notice, Some(POKE));
+            s.refuses(QUOTE);
+        }
+    }
+}
+
+/// The log keeps 4 KB of a prompt, and a log an older binary wrote names
+/// neither turns nor notices.
+#[test]
+fn a_notice_is_judged_from_the_whole_prompt_or_not_at_all() {
+    for tool in TOOLS {
+        let long = TASK.replace("build", &"가".repeat(3000));
+        let s = Session::of(tool);
+        s.gets("t1", TEXT);
+        s.gets("t1", &long);
+        assert_eq!(s.quote(QUOTE).unwrap().prompt_seq, 1);
+        s.gets("t1", &format!("{long}\n멈춰"));
+        s.refuses(QUOTE);
+
+        let s = Session::of(tool);
+        s.gets("t1", TEXT);
+        s.gets("t1", POKE);
+        let log = s.store.session("s").dir().join("events.jsonl");
+        let lines = std::fs::read_to_string(&log).unwrap();
+        let older = lines.replace(",\"notice\":true", "");
+        assert_ne!(older, lines);
+        std::fs::write(&log, older).unwrap();
+        s.refuses(QUOTE);
+    }
+}
+
+/// A log may hold a notice an older binary took for the human's prompt.
+#[test]
+fn a_notice_recorded_as_a_user_prompt_supplies_nothing() {
+    for tool in TOOLS {
+        for (turn, notice) in [
+            (Some("t1"), PEER),
+            (None, PEER),
+            (
+                None,
+                "<task-notification id=\"t\">가절월을 줄게</task-notification>",
+            ),
+        ] {
+            let s = Session::of(tool);
+            s.hook("UserPromptSubmit", turn, Some(notice));
+            let log = s.store.session("s").dir().join("events.jsonl");
+            let lines = std::fs::read_to_string(&log).unwrap();
+            let older = lines.replace("excluded_prompt", "user_prompt");
+            std::fs::write(&log, older).unwrap();
+            s.refuses("가절월을 줄게");
+            let events = s.store.session("s").events().unwrap();
+            assert_eq!(events[0].kind, EventKind::UserPrompt);
+            assert!(evidence::recorded_source("s", &events, "가절월을 줄게").is_err());
+        }
+    }
+}
+
+/// The clock can step back between the words and the notice.
+#[test]
+fn words_from_after_now_are_refused_behind_a_notice() {
+    let mut words = prompt();
+    words.at = 100;
+    words.turn = Some("t1".into());
+    let mut notice = event(2, 90, EventKind::ExcludedPrompt, Some(POKE));
+    notice.turn = Some("t1".into());
+    notice.notice = true;
+    let events = [words, notice];
+    let at = |now| current_turn_evidence("caller", &events, &[], QUOTE, now);
+    assert_eq!(at(99).unwrap_err().reason, Reason::NoUserEvidence);
+    assert_eq!(at(100).unwrap().at, 100);
+}
+
+#[test]
+fn a_notice_does_not_stand_in_for_the_composer() {
+    let s = Session::of(model::Tool::Claude);
+    let log = s.store.session("s");
+    let typed = |text: &str| {
+        log.append_composer(&ComposerRecord {
+            at: model::now_ms(),
+            sha256: sha256_hex(&normalize(text)),
+        })
+        .unwrap();
+    };
+    log.append(model::now_ms(), EventKind::ModHeartbeat, None, None, None)
+        .unwrap();
+    s.gets("t1", TEXT);
+    s.gets("t1", TASK);
+    s.refuses(QUOTE);
+    typed(TEXT);
+    assert_eq!(s.quote(QUOTE).unwrap().attest, Attest::Composer);
+    // A notice the human typed themselves is their latest prompt.
+    typed(POKE);
+    s.gets("t1", POKE);
+    s.refuses(QUOTE);
+    assert_eq!(s.quote(POKE).unwrap().attest, Attest::Composer);
 }

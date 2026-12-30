@@ -8,7 +8,8 @@ and separate sessions. It is not a security boundary between those processes.
 
 - Peer mail, queued pager pokes and recognized host notification wrappers being
   mistaken for the human's current root instruction.
-- Root quotes reused after a later prompt or an observed Stop.
+- Root quotes reused after the human's later prompt, an interruption or an
+  observed Stop.
 - Delegation outside valid verbs or declared scope.
 - Actions by pending, replaced or mismatched session bindings.
 - Conflicting leases and state transitions after cancellation.
@@ -33,6 +34,42 @@ and converts CRLF to LF. Prompt text is bounded, so a quote outside the retained
 prefix cannot be checked, and a short quote of a prompt longer than the prefix
 is never the whole prompt.
 
+Notices are passed over while the turn that holds the words is still running: a
+pager poke, a background task's report or a peer's message says nothing the
+human said, so it neither supplies evidence nor withdraws it. That takes both:
+
+- The prompt has exactly the form its sender writes, from the first word to the
+  last: a poke that names a Claude or Codex session or `gaebu stalled` as the
+  sender, a `<task-notification>` that a background task completed or failed, or
+  an `<agent-message from="...">`. Anything else withdraws the words before it:
+  words around a notice, a sender label with spaces, an attribute the host does
+  not write. So does whatever may carry the human's own later word: a poke from
+  any other sender, such as a Discord bridge or an automation, a monitor's
+  event, and the report of a stopped task.
+- It carries the same turn id as the words (`prompt_id` from Claude Code,
+  `turn_id` from Codex). A host sends no Stop when the human interrupts, but
+  whatever comes next has another id, so a notice that wakes the session does
+  not bring the stopped instruction back. Without an id the notice closes the
+  window. Observed in Claude Code 2.1.358 and Codex 0.180.0.
+
+Anything the human types into the turn replaces the words before it; the engine
+does not judge whether the two agree. Two cases remain that it cannot tell from
+a notice: words typed inside the body of a pasted report or message, and a name
+changed in a pasted poke. The Claude mod's composer record tells them apart;
+Codex has none.
+
+The human's later word can also reach the session without withdrawing the
+earlier ones, so the agent must read waiting mail before it acts on them:
+
+- pager before 0.14.1 names only the session in a poke for mail the human sends
+  with `pager send --human` from inside an agent's session. Later versions end
+  the sender with `(human session)`, which withdraws the words.
+- A notice does not show what the mail says, and a peer's mail, a peer's message
+  or a background agent's result may report what the human said.
+- Codex runs a queued poke as a turn of its own once the running turn has ended
+  (observed in 0.180.0). Until then nothing tells the running turn that mail
+  has come, from Discord or anyone else.
+
 The human's reply to a question (`gaebu answer --evidence`) must quote the whole
 prompt, because other members read the quote as what the human said. The engine
 does not judge whether the prompt is about that question. Nor does it know when
@@ -50,7 +87,8 @@ personal content and session identifiers before publishing them.
 
 For a mod-active Claude prompt, a matching composer record is required. Heartbeat
 activity is evaluated at prompt time and expires after one hour. Hook-only
-prompts still invalidate an older prompt even when they cannot supply evidence.
+prompts still invalidate an older prompt even when they cannot supply evidence,
+except notices of the same turn.
 Without an active mod, a prompt passing the exclusion filter can supply evidence.
 
 Composer and hook records may arrive in either order. Matching uses the same
