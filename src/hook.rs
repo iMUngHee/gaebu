@@ -19,6 +19,11 @@ struct Input {
     hook_event_name: String,
     #[serde(default)]
     prompt: String,
+    /// Claude Code's id of the turn; `turn_id` is Codex's.
+    #[serde(default)]
+    prompt_id: Option<String>,
+    #[serde(default)]
+    turn_id: Option<String>,
 }
 
 /// Production entry point: reading a pipe whose writer stays open must not
@@ -164,29 +169,34 @@ fn run_budget(
             }
             return Err(Error::new(Reason::Busy, "hook budget exhausted"));
         }
-        let entry = match event.as_str() {
+        let recorded = match event.as_str() {
             "UserPromptSubmit" => {
                 let prompt = evidence::normalize(&input.prompt);
-                let (kind, excluded) = match evidence::classify(&input.prompt) {
+                let (kind, excluded_by) = match evidence::classify(&input.prompt) {
                     evidence::PromptClass::User => (store::EventKind::UserPrompt, None),
                     evidence::PromptClass::Excluded(rule) => {
                         (store::EventKind::ExcludedPrompt, Some(rule.to_owned()))
                     }
                 };
-                Some((
+                session.record(store::SessionEvent {
+                    seq: 0,
+                    at: now,
                     kind,
-                    Some(evidence::sha256_hex(&prompt)),
-                    Some(prompt),
-                    excluded,
-                ))
+                    sha256: Some(evidence::sha256_hex(&prompt)),
+                    notice: evidence::is_notice(&prompt),
+                    text: Some(prompt),
+                    excluded_by,
+                    turn: input
+                        .turn_id
+                        .or(input.prompt_id)
+                        .filter(|id| !id.trim().is_empty()),
+                })
             }
-            "Stop" => Some((store::EventKind::Stop, None, None, None)),
-            "SessionStart" => Some((store::EventKind::SessionStart, None, None, None)),
-            _ => None,
+            "Stop" => session.append(now, store::EventKind::Stop, None, None, None),
+            "SessionStart" => session.append(now, store::EventKind::SessionStart, None, None, None),
+            _ => Ok(0),
         };
-        if let Some((kind, hash, text, excluded)) = entry
-            && let Err(e) = session.append(now, kind, hash, text, excluded)
-        {
+        if let Err(e) = recorded {
             if let Err(marker_error) = session.mark_unrecorded(now) {
                 eprintln!("gaebu: hook missed-event marker: {marker_error}");
             }

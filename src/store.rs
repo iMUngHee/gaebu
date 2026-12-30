@@ -312,6 +312,15 @@ pub struct SessionEvent {
     pub text: Option<String>,
     /// Why an excluded prompt was excluded.
     pub excluded_by: Option<String>,
+    /// The host's id of the turn a prompt reached. A prompt that joins a
+    /// running turn carries that turn's id; one after an interruption, which
+    /// sends no Stop, carries a new id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<String>,
+    /// An excluded prompt that is one notice and nothing else. Decided from
+    /// the whole prompt, of which `text` may keep only the start.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub notice: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -343,8 +352,7 @@ impl SessionLog {
         &self.dir
     }
 
-    /// Append under the per-session lock; returns the assigned seq. Keeps the
-    /// most recent 50 user prompts (rotation under the same lock).
+    /// `record` an event that names no turn.
     pub fn append(
         &self,
         at: Ms,
@@ -353,10 +361,26 @@ impl SessionLog {
         text: Option<String>,
         excluded_by: Option<String>,
     ) -> Result<u64> {
+        self.record(SessionEvent {
+            seq: 0,
+            at,
+            kind,
+            sha256,
+            text,
+            excluded_by,
+            turn: None,
+            notice: false,
+        })
+    }
+
+    /// Append under the per-session lock; returns the seq it assigns. Keeps
+    /// the most recent 50 user prompts (rotation under the same lock).
+    pub fn record(&self, event: SessionEvent) -> Result<u64> {
         let _lock = lock(&self.dir, "lock", SESSION_LOCK_DEADLINE)?;
         let mut events = self.events()?;
         let seq = events.last().map_or(1, |e| e.seq.saturating_add(1));
-        let text = text.map(|mut s| {
+        let SessionEvent { at, kind, .. } = event;
+        let text = event.text.map(|mut s| {
             let mut end = s.len().min(4096);
             while !s.is_char_boundary(end) {
                 end -= 1;
@@ -364,14 +388,7 @@ impl SessionLog {
             s.truncate(end);
             s
         });
-        events.push(SessionEvent {
-            seq,
-            at,
-            kind,
-            sha256,
-            text,
-            excluded_by,
-        });
+        events.push(SessionEvent { seq, text, ..event });
         if let Some((start, _)) = events
             .iter()
             .enumerate()

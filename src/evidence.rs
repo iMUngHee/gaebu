@@ -41,6 +41,37 @@ pub fn classify(prompt: &str) -> PromptClass {
     PromptClass::User
 }
 
+/// Whether `prompt` is one notice as its sender writes it, from its first word
+/// to its last. `classify` excludes any prompt that mentions a marker; such a
+/// prompt may be the human quoting a notice and adding "stop".
+pub fn is_notice(prompt: &str) -> bool {
+    let prompt = prompt.trim();
+    if let Some(poke) = prompt.strip_prefix("pager: new mail for ") {
+        // "<alias> from <sender>. [pager-poke] <hint>", with the hint of this
+        // pager or of 0.8.0 and older.
+        let Some((names, hint)) = poke.split_once(". [pager-poke] ") else {
+            return false;
+        };
+        return names.split_once(" from ").is_some_and(|(alias, sender)| {
+            !alias.contains(char::is_whitespace) && !sender.contains(['\r', '\n'])
+        }) && matches!(
+            hint,
+            "If mail is missing, run msg_list."
+                | "If it is not shown with this turn, run msg_list (or `pager ls`, which shows \
+                   it without marking it read)."
+        );
+    }
+    ["task-notification", "agent-message"].iter().any(|tag| {
+        let (open, close) = (format!("<{tag}"), format!("</{tag}>"));
+        prompt
+            .strip_prefix(&open)
+            .is_some_and(|rest| rest.starts_with(['>', ' ']))
+            && prompt.ends_with(&close)
+            && prompt.matches(&open).count() == 1
+            && prompt.matches(&close).count() == 1
+    })
+}
+
 /// Trim and CRLF→LF before hashing.
 pub fn normalize(prompt: &str) -> String {
     prompt.replace("\r\n", "\n").trim().to_string()
@@ -109,9 +140,10 @@ pub fn quoted_prompt(store: &Store, ev: &Evidence) -> Result<String> {
 /// Find the caller's current-turn user prompt and check that `quote`
 /// (whitespace-normalized) is a substring of it, at least 6 Unicode scalars
 /// long unless it is the whole prompt.
-/// Rules: it is the latest user-or-excluded prompt event, no Stop after it,
-/// and in mod-active sessions it must be upgraded by a matching composer
-/// record (same sha256, before the next Stop). Refuses `no_user_evidence`.
+/// Rules: it is the latest user-or-excluded prompt event, not counting the
+/// notices its own turn received after it; no Stop after it; and in
+/// mod-active sessions it must be upgraded by a matching composer record
+/// (same sha256, before the next Stop). Refuses `no_user_evidence`.
 pub fn current_turn_evidence(
     session_id: &str,
     events: &[SessionEvent],
@@ -141,7 +173,8 @@ pub fn current_turn_evidence(
     let mut records: Vec<_> = composers.iter().filter(|rec| rec.at <= now).collect();
     records.sort_by_key(|rec| rec.at);
     let mut consumed = vec![false; records.len()];
-    let mut latest_composer = false;
+    // The open turn's prompts, each with whether a composer record attests it.
+    let mut prompts: Vec<(&SessionEvent, bool)> = Vec::new();
     // Only the open turn can authorize anything: the latest event above is
     // not Stop, so there is no next Stop in this window. Pair its prompts in
     // sequence order and consume each composer once. Closed turns cannot
@@ -164,14 +197,29 @@ pub fn current_turn_evidence(
         });
         if let Some((i, _)) = matched {
             consumed[i] = true;
-            if prompt.seq == latest.seq {
-                latest_composer = true;
-            }
         }
+        prompts.push((prompt, matched.is_some()));
     }
-    if !latest_composer
-        && (latest.kind != EventKind::UserPrompt || mod_active_at(events, latest.at))
-    {
+    // A notice that joined the running turn says nothing the human said, so
+    // their words still stand. One that names no turn, or another turn, may
+    // have come after an interruption: hosts send no Stop for it.
+    let turn = latest.turn.as_deref();
+    let Some((latest, attested)) = prompts.into_iter().rev().find(|(prompt, attested)| {
+        *attested || !prompt.notice || turn.is_none() || prompt.turn.as_deref() != turn
+    }) else {
+        return refuse(
+            Reason::NoUserEvidence,
+            "the human said nothing in this turn; ask them to restate the instruction",
+        );
+    };
+    if latest.turn.as_deref() != turn {
+        return refuse(
+            Reason::NoUserEvidence,
+            "a notice from outside the human's turn followed their words; ask them to restate the \
+             instruction",
+        );
+    }
+    if !attested && (latest.kind != EventKind::UserPrompt || mod_active_at(events, latest.at)) {
         return refuse(
             Reason::NoUserEvidence,
             "current prompt has no eligible user provenance",
@@ -197,7 +245,7 @@ pub fn current_turn_evidence(
         session_id: session_id.into(),
         prompt_seq: latest.seq,
         sha256: hash.clone(),
-        attest: if latest_composer {
+        attest: if attested {
             Attest::Composer
         } else {
             Attest::HookFiltered
@@ -210,7 +258,8 @@ pub fn current_turn_evidence(
 
 /// The human's words behind a root directive. They are checked twice: once to
 /// fail fast, and again under the lock the directive commits with, so a Stop,
-/// a peer prompt or a missed prompt recorded meanwhile still wins.
+/// a later prompt that ends their turn or a missed prompt recorded meanwhile
+/// still wins.
 pub struct Directive<'a> {
     store: &'a Store,
     session_id: &'a str,
