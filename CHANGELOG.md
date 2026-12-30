@@ -9,6 +9,23 @@ Each entry says what changed for someone running Gaebu: commands, refusals,
 cards, state, the mod. It also says whether an older binary can still read
 the state, and anything to do after upgrading.
 
+## 0.11.3 — 2026-12-31
+
+### Changed
+
+- Worker duties for a separate 황문시랑 are refused with `conflict`, from the
+  moment the seat is reserved. `duty issue`, `schedule dispatch` and the retry of
+  an earlier dispatch say to choose another worker. A team without a separate
+  manager works as before.
+- Naming a 황문시랑 who still has work succeeds at once. The output of
+  `schedule manager` lists the `open_duties` and tells the commander to reassign
+  them or use `gaebu duty cancel`. Existing duties and holds stay as they are.
+
+### Compatibility
+
+- Older binaries can read the state, and still accept duties for the manager.
+  Copy the updated `rules/gaebu.md` to wherever agents load it.
+
 ## 0.11.2 — 2026-12-31
 
 ### Fixed

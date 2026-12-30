@@ -311,6 +311,33 @@ fn form_with_pending_manager(store: &Store, pager: &FakePager) -> tempdir::Dir {
 }
 
 #[test]
+fn pending_manager_cannot_receive_a_duty_by_alias() {
+    let (_guard, _dir, store) = setup();
+    let pager = FakePager::new(&[("s-gapu", "gapu"), ("s-nawi", "nawi"), ("s-bepo", "bepo")]);
+    let _project = form_with_pending_manager(&store, &pager);
+    let issue = |alias| {
+        gaebu(
+            &pager,
+            &[
+                "duty",
+                "issue",
+                "--to",
+                alias,
+                "--outcome",
+                "deliver",
+                "--scope",
+                "src/**",
+                "--done",
+                "verified",
+            ],
+        )
+    };
+    assert_ne!(issue("nawi"), 0);
+    assert!(store.read().unwrap().duties.is_empty());
+    assert_eq!(issue("bepo"), 0);
+}
+
+#[test]
 fn pending_manager_binds_on_first_hook_after_another_prompt() {
     let (_guard, _dir, store) = setup();
     let pager = FakePager::new(&[("s-gapu", "gapu"), ("s-nawi", "nawi"), ("s-bepo", "bepo")]);

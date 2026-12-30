@@ -164,6 +164,13 @@ pub fn check_actor<'a>(st: &'a State, actor: &Actor) -> Result<&'a Member> {
     }
 }
 
+/// A pending appointment already reserves the seat for scheduling.
+pub(crate) fn is_designated_manager(st: &State, member: &Member) -> bool {
+    st.schedules
+        .get(&member.team)
+        .is_some_and(|registration| registration.manager.as_deref() == Some(&member.id))
+}
+
 /// The commander continues scheduling until the designated session confirms.
 /// A missing or vacant seat still needs an explicit repair.
 pub(crate) fn acting_manager<'a>(

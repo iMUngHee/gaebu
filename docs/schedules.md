@@ -57,6 +57,17 @@ A new human directive can replace the choice or return it to `commander`.
 Dismissal or cancellation of the pending member's unit or team clears the
 reservation. A late hook cannot revive a withdrawn appointment.
 
+Reserve a separate manager for scheduling and communication. From the moment
+the seat is reserved, `duty issue` and `schedule dispatch` refuse worker duties
+for that member with `conflict`. Choose another worker. If an earlier reservation
+has no duty and `schedule reconcile` reports this conflict, abandon the unused
+token with `schedule abandon` before replacing the assignment.
+
+Appointment succeeds even with open duties. When any remain, both output
+modes list proposed, accepted and blocked duty IDs in `open_duties`.
+`next_action` tells the commander to reassign the work or use `gaebu duty cancel`,
+respecting holds. The appointment leaves existing duties and holds intact.
+
 The manager chooses operational priority and responsible units. It cannot use
 that appointment to issue duties to sibling units' workers or lift a human hold.
 The current head of a work item's responsible unit is its task master: it

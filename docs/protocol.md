@@ -189,7 +189,9 @@ questions, new clues and automated feedback do not lift it [13].
 The operational Schedule sits between PM definitions and runtime duties. Follow
 [the Schedule contract](schedules.md) when choosing work, delegating scheduling,
 forming nested units, recovering a dispatch or reviewing a result. A scheduling
-manager routes work to task masters; it does not acquire another command chain.
+manager routes work to task masters and relays messages without acquiring
+another command chain. Give worker duties to someone else, even while the
+manager's appointment is pending.
 The assigned unit's head dispatches its own workers and accepts integrated work.
 Worker completion is a claim awaiting that acceptance. Query the full duty after
 context loss instead of guessing its plan, execution root or escalation rules.

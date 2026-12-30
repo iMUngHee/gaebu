@@ -141,7 +141,10 @@ impl Fixture {
             .into()
     }
     fn dispatch(&self, item: &str, key: &str) -> Result<Value> {
-        self.call("schedule_dispatch", json!({"item":item,"key":key,"assignee":self.worker_id,"spec":{"intent":"test","outcome":"deliver","scope":["src/**"],"decision_rights":"internals","escalate_on":[],"done_criteria":"tests","plan_ref":null,"exec_root":null}}))
+        self.dispatch_to(item, key, &self.worker_id)
+    }
+    fn dispatch_to(&self, item: &str, key: &str, assignee: &str) -> Result<Value> {
+        self.call("schedule_dispatch", json!({"item":item,"key":key,"assignee":assignee,"spec":{"intent":"test","outcome":"deliver","scope":["src/**"],"decision_rights":"internals","escalate_on":[],"done_criteria":"tests","plan_ref":null,"exec_root":null}}))
     }
 }
 
@@ -452,6 +455,99 @@ fn corrupt_current_with_valid_previous_cannot_prove_dispatch_absent() {
 }
 
 #[test]
+fn commander_without_a_separate_manager_dispatches_only_to_subordinates() {
+    let f = Fixture::new();
+    let item = f.add("build", &[]);
+    let error = f.dispatch_to(&item, "build", "root").unwrap_err();
+    assert_eq!(error.reason, Reason::NoGrant);
+    f.dispatch(&item, "build").unwrap();
+}
+
+#[test]
+fn manager_cannot_receive_a_dispatch_or_leave_a_reservation() {
+    let f = Fixture::new();
+    let item = f.add("build", &[]);
+    f.seat_manager("worker", &["src/**"], "worker manages the Schedule")
+        .unwrap();
+    let before = fs::read(&f.path).unwrap();
+    let error = f.dispatch(&item, "build").unwrap_err();
+    assert_eq!(error.reason, Reason::Conflict);
+    assert!(error.message.contains("황문시랑"));
+    assert!(error.message.contains("another worker"));
+    assert_eq!(fs::read(&f.path).unwrap(), before);
+    assert!(f.store.read().unwrap().duties.is_empty());
+    f.seat_manager("commander", &[], "return scheduling to the commander")
+        .unwrap();
+    f.dispatch(&item, "build").unwrap();
+}
+
+#[test]
+fn manager_cannot_receive_a_duty_from_an_earlier_reservation() {
+    let f = Fixture::new();
+    let item = f.add("build", &[]);
+    let args = serde_json::from_value(json!({
+        "item":item, "key":"build", "assignee":f.worker_id,
+        "spec":{"intent":"why", "outcome":"result", "scope":["src/**"],
+                "decision_rights":"internals", "escalate_on":[], "done_criteria":"tests"}
+    }))
+    .unwrap();
+    let reserved = schedule::reserve(&f.store, &f.root, &args).unwrap();
+    f.seat_manager("worker", &["src/**"], "worker manages the Schedule")
+        .unwrap();
+    let reply = f
+        .call(
+            "schedule_reconcile",
+            json!({"item":item, "token":reserved.token}),
+        )
+        .unwrap();
+    assert_eq!(reply["results"][0]["error"]["reason"], "conflict");
+    assert!(f.store.read().unwrap().duties.is_empty());
+    f.call(
+        "schedule_abandon",
+        json!({"item":item, "token":reserved.token, "reason":"reserved for the manager"}),
+    )
+    .unwrap();
+}
+
+#[test]
+fn manager_appointment_preserves_held_work_and_rejects_new_work() {
+    let f = Fixture::new();
+    let item = f.add("build", &[]);
+    let next = f.add("test", &[]);
+    let work = f.dispatch(&item, "build").unwrap();
+    let duty = work["duty"].as_str().unwrap();
+    schedule::transaction(&f.store, &f.root, |st, actor| {
+        ops::grant(
+            st,
+            now_ms(),
+            actor,
+            &f.worker_id,
+            &[Verb::Assign],
+            &["src/**".into()],
+        )
+    })
+    .unwrap();
+    let words = "hold this work until review";
+    f.says(words);
+    schedule::hold_item(&f.store, &f.root, &item, "review", words, false).unwrap();
+    let held = fs::read(&f.path).unwrap();
+    let before = f.store.read_current().unwrap();
+    let result = f
+        .seat_manager("worker", &[], "worker manages the Schedule")
+        .unwrap();
+    assert_eq!(result["open_duties"], json!([duty]));
+    assert_eq!(f.title_of("worker-session"), "황문시랑");
+    let after = f.store.read_current().unwrap();
+    assert_eq!(after.duties, before.duties);
+    assert_eq!(after.grants, before.grants);
+    assert_eq!(fs::read(&f.path).unwrap(), held);
+    assert_eq!(
+        f.dispatch(&next, "test").unwrap_err().reason,
+        Reason::Conflict
+    );
+}
+
+#[test]
 fn separate_manager_can_route_work_but_cannot_command_sibling_worker() {
     let f = Fixture::new();
     f.seat_manager("manager", &["src/**"], "let manager run the Schedule")
@@ -481,6 +577,33 @@ fn separate_manager_can_route_work_but_cannot_command_sibling_worker() {
         .as_str()
         .unwrap()
         .to_string();
+    gaebu::mcp::schedule::call(
+        &f.store,
+        &manager,
+        "schedule_update",
+        &json!({"item":item,"title":"updated"}),
+    )
+    .unwrap();
+    schedule::transaction(&f.store, &manager, |st, actor| {
+        ops::record_add(
+            st,
+            now_ms(),
+            actor,
+            RecordKind::Note,
+            &[],
+            "routed to the responsible unit",
+        )
+    })
+    .unwrap();
+    let state = f.store.read_current().unwrap();
+    assert_eq!(
+        state.records.last().unwrap().text,
+        "routed to the responsible unit"
+    );
+    assert_eq!(
+        schedule::read_document(&f.path).unwrap().schedule.items[0].title,
+        "updated"
+    );
     assert_eq!(gaebu::mcp::schedule::call(&f.store, &manager, "schedule_dispatch", &json!({"item":item,"key":"api","assignee":f.worker_id,"spec":{"intent":"why","outcome":"result","scope":["src/**"],"decision_rights":"internals","escalate_on":[],"done_criteria":"tests"}})).unwrap_err().reason,Reason::NoGrant);
     assert_eq!(
         gaebu::mcp::schedule::call(
