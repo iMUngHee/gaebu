@@ -24,6 +24,13 @@ struct Input {
     prompt_id: Option<String>,
     #[serde(default)]
     turn_id: Option<String>,
+    background_tasks: Option<Vec<BackgroundTask>>,
+}
+
+#[derive(Deserialize)]
+struct BackgroundTask {
+    #[serde(rename = "type")]
+    kind: Option<String>,
 }
 
 /// Production entry point: reading a pipe whose writer stays open must not
@@ -144,7 +151,9 @@ fn run_budget(
         ) {
             return Ok(None);
         }
-        if store.capture_enabled() {
+        let tasks = input.background_tasks.as_deref().unwrap_or_default();
+        // Even a monitor may carry a private command line.
+        if tasks.is_empty() && store.capture_enabled() {
             let capture = (|| -> std::io::Result<()> {
                 std::fs::create_dir_all(store.capture_dir())?;
                 let stamp = std::time::SystemTime::now()
@@ -189,13 +198,27 @@ fn run_budget(
                     text: Some(prompt),
                     excluded_by: excluded_by.map(str::to_owned),
                     notice,
+                    background_work: false,
                     turn: input
                         .turn_id
                         .or(input.prompt_id)
                         .filter(|id| !id.trim().is_empty()),
                 })
             }
-            "Stop" => session.append(now, store::EventKind::Stop, None, None, None),
+            "Stop" => session.record(store::SessionEvent {
+                seq: 0,
+                at: now,
+                kind: store::EventKind::Stop,
+                sha256: None,
+                text: None,
+                excluded_by: None,
+                turn: None,
+                notice: false,
+                background_work: tasks
+                    .iter()
+                    .filter_map(|task| task.kind.as_deref())
+                    .any(|kind| !kind.is_empty() && kind != "monitor"),
+            }),
             "SessionStart" => session.append(now, store::EventKind::SessionStart, None, None, None),
             _ => Ok(0),
         };

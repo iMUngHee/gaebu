@@ -318,10 +318,10 @@ still has that token.
 <project>/schedule.md          canonical operational work and review evidence
 <project>/schedule.md.lock     sidecar OS lock, never deleted
 ~/.gaebu/state.lock            OS lock, never deleted
-~/.gaebu/sessions/<id>/events.jsonl    hook events: prompts with their turn ids, excluded prompts, Stop, mod heartbeats
+~/.gaebu/sessions/<id>/events.jsonl    hook events: prompts with their turn ids, excluded prompts, Stop (optional background_work flag), mod heartbeats
 ~/.gaebu/sessions/<id>/composer.jsonl  composer-attested prompt hashes (Claude mod)
 ~/.gaebu/sessions/<id>/sighting.json   last seen, last injected card hash, mod and compose heartbeats
-~/.gaebu/capture.on                    dev switch: save raw hook stdin under capture/
+~/.gaebu/capture.on                    dev switch: save hook stdin under capture/ unless background tasks are present
 ```
 
 `GAEBU_HOME` overrides `~/.gaebu`.

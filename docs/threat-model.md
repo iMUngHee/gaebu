@@ -81,9 +81,12 @@ under `~/.gaebu/sessions/`. These records can contain private instructions and
 project information; treat that directory as local session data.
 
 `~/.gaebu/capture.on` enables developer capture of raw hook stdin from every
-session into `~/.gaebu/capture/`. Capture may include private prompt and host
-metadata. Remove `capture.on` after collecting the needed fixtures and redact
-personal content and session identifiers before publishing them.
+session into `~/.gaebu/capture/`. Gaebu skips capture when `background_tasks`
+is nonempty because even a monitor may include a private command. The Stop
+log retains only whether a non-monitor task was present. Other captured
+inputs may include private prompts and host metadata. Remove `capture.on`
+after collecting the needed fixtures and redact personal content and session
+identifiers before publishing them.
 
 For a mod-active Claude prompt, a matching composer record is required. Heartbeat
 activity is evaluated at prompt time and expires after one hour. Hook-only

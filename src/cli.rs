@@ -159,7 +159,7 @@ enum Cmd {
     /// List work that waits on a session observed to be resting. Reads
     /// only, and needs no session of its own.
     Stalled {
-        /// Minutes a wait must have lasted to be listed.
+        /// Minimum wait in minutes. A Stop with background work waits at least 30.
         #[arg(long, default_value_t = 10)]
         after: u64,
         /// Report each finding instead of listing it: to a member through

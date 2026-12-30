@@ -21,6 +21,9 @@ use crate::{authz, ops};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
+/// The host reports work in flight at Stop, but cannot tell us when it finishes.
+const BACKGROUND_GRACE: Ms = 30 * 60_000;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
@@ -202,7 +205,12 @@ impl<'a> Scan<'a> {
         if missed {
             return Seen::Unreadable("a later prompt could not be recorded".into());
         }
-        if self.now.saturating_sub(last.at) < self.after {
+        let after = if last.background_work {
+            self.after.max(BACKGROUND_GRACE)
+        } else {
+            self.after
+        };
+        if self.now.saturating_sub(last.at) < after {
             return Seen::Active;
         }
         Seen::Resting {

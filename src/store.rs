@@ -321,6 +321,9 @@ pub struct SessionEvent {
     /// the whole prompt, of which `text` may keep only the start.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub notice: bool,
+    /// A Stop snapshot. Commands, descriptions and task IDs stay out of the log.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub background_work: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -370,6 +373,7 @@ impl SessionLog {
             excluded_by,
             turn: None,
             notice: false,
+            background_work: false,
         })
     }
 

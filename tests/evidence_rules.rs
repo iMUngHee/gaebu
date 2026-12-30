@@ -21,6 +21,7 @@ fn event(seq: u64, at: u64, kind: EventKind, text: Option<&str>) -> SessionEvent
         excluded_by: None,
         turn: None,
         notice: false,
+        background_work: false,
     }
 }
 fn prompt() -> SessionEvent {
@@ -409,6 +410,7 @@ fn cut_prompt(pad: &str) -> SessionEvent {
         excluded_by: None,
         turn: None,
         notice: false,
+        background_work: false,
     }
 }
 
