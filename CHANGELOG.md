@@ -9,6 +9,22 @@ Each entry says what changed for someone running Gaebu: commands, refusals,
 cards, state, the mod. It also says whether an older binary can still read
 the state, and anything to do after upgrading.
 
+## 0.11.2 — 2026-12-31
+
+### Fixed
+
+- The commander can name a pending subordinate as 황문시랑 in the same
+  turn as `assign`. Register the Schedule first. The title appears immediately
+  and the commander schedules until the target session confirms its seat.
+  No second instruction is needed. The command reports the seat's
+  `binding` (e108969).
+
+### Compatibility
+
+- Older binaries can read the state. Upgrade all sessions before using this
+  feature: an older commander cannot schedule while the manager is pending.
+  Copy the updated `rules/gaebu.md` to wherever agents load it.
+
 ## 0.11.1 — 2026-12-31
 
 An older binary reads this version's state. Restart Claude Code sessions to
