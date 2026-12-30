@@ -107,6 +107,18 @@ pub fn bind_own_seat(
     Ok(())
 }
 
+/// The reservation follows the seat through rebinds and ends with the seat.
+pub(super) fn cancel_pending_manager(st: &mut State, member: &str) {
+    let seat = &st.members[member];
+    if seat.binding.state == BindingState::Pending
+        && let Some(reg) = st.schedules.get_mut(&seat.team)
+        && reg.manager.as_deref() == Some(member)
+    {
+        reg.manager = None;
+        move_liaison_title(st, Some(member), None);
+    }
+}
+
 /// Mark a member vacant (`pager_gone`, `alias_moved`, ...); releases its
 /// exclusive leases.
 pub fn mark_vacant(st: &mut State, now: Ms, member: &str, reason: &str) -> Result<()> {

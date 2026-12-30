@@ -549,6 +549,9 @@ pub(super) fn cancel_bu(st: &mut State, now: Ms, bu: &str, ev: Option<&Evidence>
         .filter(|m| bus.contains(&m.bu))
         .map(|m| m.id.clone())
         .collect();
+    for member in &members {
+        seat::cancel_pending_manager(st, member);
+    }
     st.leases.retain(|_, l| !members.contains(&l.holder));
     members
 }

@@ -393,10 +393,7 @@ pub fn enrich(store: &crate::store::Store, st: &State, card: &mut Card) {
     let mut view = crate::schedule_view::view(store, st, &member.team).unwrap_or_else(|e| {
         serde_json::json!({"registered": true, "state": "error", "error": e.message, "reason": e.reason})
     });
-    let manager = registration
-        .manager
-        .as_deref()
-        .unwrap_or(&st.teams[&member.team].commander);
+    let manager = crate::authz::acting_manager(st, &member.team, registration);
     view["role"] = if member.id == manager || member.id == st.teams[&member.team].commander {
         "manager".into()
     } else if st

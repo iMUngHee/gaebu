@@ -129,7 +129,10 @@ pub fn set_manager(
         let team = st.members[&actor.member].team.clone();
         commander(st, &actor, &team)?;
         if !st.schedules.contains_key(&team) {
-            return Err(Error::new(Reason::NotFound, "team has no schedule"));
+            return Err(Error::new(
+                Reason::NotFound,
+                "no Schedule registered; run schedule init or attach, then name the manager in this turn",
+            ));
         }
         let selected = if member == "commander" {
             None
@@ -140,12 +143,12 @@ pub fn set_manager(
                 ops::refuse_moved(st, &evidence, member, ops::Names::Holder(target))?;
             }
             if !authz::is_below(st, &actor.member, &id)
-                || target.binding.state != BindingState::Bound
-                || target.status != MemberStatus::Active
+                || target.binding.state == BindingState::Vacant
+                || !authz::live_seat(st, target)
             {
                 return Err(Error::new(
                     Reason::NoGrant,
-                    "schedule manager must be a bound subordinate",
+                    "choose an active subordinate with a pending or bound seat",
                 ));
             }
             // A repeat of the same words must not mint the grant again.
@@ -177,7 +180,12 @@ pub fn set_manager(
         let previous = std::mem::replace(&mut registration.manager, selected.clone());
         ops::move_liaison_title(st, previous.as_deref(), selected.as_deref());
         ops::root_done(st, now_ms(), &evidence, key, &team);
-        Ok(json!({"manager":selected,"mode":if selected.is_some(){"delegated"}else{"commander"}}))
+        let manager = selected.as_deref().unwrap_or(&actor.member);
+        Ok(json!({
+            "manager": selected,
+            "mode": if selected.is_some() { "delegated" } else { "commander" },
+            "binding": st.members[manager].binding.state,
+        }))
     })
 }
 
@@ -595,7 +603,7 @@ pub(super) fn authorize_manager(
         .schedules
         .get(team)
         .ok_or_else(|| Error::new(Reason::NotFound, "team has no schedule"))?;
-    let manager = reg.manager.as_deref().unwrap_or(&st.teams[team].commander);
+    let manager = authz::acting_manager(st, team, reg);
     if member.team != team || manager != actor.member {
         return Err(Error::new(
             Reason::NoGrant,
