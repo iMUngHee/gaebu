@@ -44,13 +44,47 @@ where
     T::deserialize(deserializer).map(Some)
 }
 
+/// Only a new request may omit scope. A stored manifest always carries the
+/// exact paths approved at dispatch, even when replayed after a restart.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DispatchBrief {
+    intent: String,
+    outcome: String,
+    #[serde(default, deserialize_with = "present")]
+    scope: Option<Vec<String>>,
+    decision_rights: String,
+    escalate_on: Vec<String>,
+    done_criteria: String,
+    plan_ref: Option<String>,
+    exec_root: Option<String>,
+    source_quote: Option<String>,
+}
+
+impl DispatchBrief {
+    pub(super) fn resolve(&self, item_scope: &[String]) -> crate::Result<DispatchSpec> {
+        Ok(DispatchSpec {
+            intent: self.intent.clone(),
+            outcome: self.outcome.clone(),
+            scope: crate::scope::normalize_list(self.scope.as_deref().unwrap_or(item_scope))?,
+            decision_rights: self.decision_rights.clone(),
+            escalate_on: self.escalate_on.clone(),
+            done_criteria: self.done_criteria.clone(),
+            plan_ref: self.plan_ref.clone(),
+            exec_root: self.exec_root.clone(),
+            source_quote: self.source_quote.clone(),
+        })
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DispatchItem {
     pub item: String,
-    pub key: String,
+    #[serde(default, deserialize_with = "present")]
+    pub key: Option<String>,
     pub assignee: String,
-    pub spec: DispatchSpec,
+    pub spec: DispatchBrief,
     /// The retired attempt this one replaces, by token.
     pub predecessor: Option<String>,
     pub expected_revision: Option<u64>,

@@ -68,7 +68,11 @@ unique among the team's active members.
     that is not dismissed and whose bu and team are not cancelled or closed.
   - `vacant`: the session was observed gone, the alias moved, or the seat was
     rebound. With pager 0.10 or later, Gaebu checks `presence` by session id.
-    The older text roster identifies seats by alias and reports the host.
+    A live row with the same session and name confirms the alias in that
+    lookup. A missing or different name on a live row still requires
+    `pager whoami --session` to establish a move. Unknown presence leaves the
+    binding intact. The older text roster identifies seats by alias and
+    reports the host, so live rows there need the same confirmation.
     Only a Claude session is observed gone: many Codex sessions share
     one process, so its end proves nothing about one of them. A Codex seat
     whose session is over stays bound until it is rebound or dismissed.
@@ -286,6 +290,12 @@ The text form (`gaebu me --card`, also what hooks inject) is at most 12 lines.
 Cancels, open escalations, up to three `보류: 소임 <id> — <until>` lines and the
 `내 발령 중 멈춤: …` line for `stuck` survive truncation; more holds collapse
 into `보류 +N`. A cut card points to `gaebu me --json` for the rest.
+
+The hooks remember the hash after a successful full write. A prompt with
+the same hash leaves stdout empty, even when the store revision changed.
+Prompt recording and binding confirmation still run. Session start and
+post-compaction events restore the full card. A recent Claude compose stamp
+leaves delivery to the mod and clears suppression for the next fallback.
 
 ## Board JSON
 

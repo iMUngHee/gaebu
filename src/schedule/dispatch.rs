@@ -29,13 +29,12 @@ pub fn reserve(store: &Store, caller: &Caller, args: &DispatchItem) -> Result<Re
             let item = &document.schedule.items[index];
             authorize_master(st, actor, team, item)?;
             ensure_ready(&document.schedule, item)?;
-            let key = args.key.clone();
-            nonempty(&key, "dispatch key")?;
+            let key = args.key.as_deref().unwrap_or("default");
+            nonempty(key, "dispatch key")?;
             let assignee = crate::authz::resolve_member(st, Some(team), &args.assignee)?;
-            let mut spec = args.spec.clone();
+            let spec = args.spec.resolve(&item.scope)?;
             nonempty(&spec.outcome, "outcome")?;
             nonempty(&spec.done_criteria, "done criteria")?;
-            spec.scope = scope::normalize_list(&spec.scope)?;
             if !scope::within(&spec.scope, &item.scope)? {
                 return Err(Error::new(
                     Reason::OutOfScope,
@@ -65,7 +64,7 @@ pub fn reserve(store: &Store, caller: &Caller, args: &DispatchItem) -> Result<Re
             ops::duty_issue(&mut probe, now_ms(), actor, &assignee, duty_spec.clone())?;
             let token = format!("x-{}", document.schedule.next_dispatch);
             let mut dispatch = Dispatch {
-                key,
+                key: key.to_owned(),
                 token: token.clone(),
                 assignee: origin(st, team, &assignee),
                 issuer: origin(st, team, &actor.member),

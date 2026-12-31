@@ -43,7 +43,7 @@ pub struct Card {
     pub norms: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schedule: Option<serde_json::Value>,
-    /// sha256 of the text form; used to decide full vs one-line injection.
+    /// sha256 of the text form; used to skip repeated prompt cards.
     pub hash: String,
 }
 
@@ -605,16 +605,6 @@ pub fn render(card: &Card) -> String {
     format!(
         "{}\n(rev {} · gaebu me로 다시 확인)",
         render_body(card),
-        card.rev
-    )
-}
-
-/// The one-line form used when the card hash is unchanged.
-pub fn one_line(card: &Card) -> String {
-    format!(
-        "[개부] {} · 소임 {}건 · rev {} (변경 없음)",
-        card.chain.last().cloned().unwrap_or_default(),
-        card.duties.len(),
         card.rev
     )
 }

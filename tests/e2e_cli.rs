@@ -25,6 +25,7 @@ struct FakePager {
     attempts: RefCell<Vec<(String, gaebu::model::NoticeKind)>>,
     /// How often the roster was read.
     roster_reads: Cell<u32>,
+    identity_reads: Cell<u32>,
     /// What the roster says about each alias; `None` makes the read fail.
     roster: RefCell<Option<gaebu::pager::Hosts>>,
     /// Makes every `send` fail, as when the target is not live.
@@ -45,6 +46,7 @@ impl FakePager {
             sent: RefCell::new(Vec::new()),
             attempts: RefCell::new(Vec::new()),
             roster_reads: Cell::new(0),
+            identity_reads: Cell::new(0),
             roster: RefCell::new(Some(gaebu::pager::Hosts::all(HostStatus::Live))),
             refuse: Cell::new(false),
             pending_at_send: RefCell::new(Vec::new()),
@@ -57,6 +59,7 @@ impl FakePager {
 
 impl Pager for FakePager {
     fn whoami(&self, session: Option<&str>) -> Result<WhoAmI> {
+        self.identity_reads.set(self.identity_reads.get() + 1);
         let id = session
             .map(str::to_string)
             .unwrap_or_else(|| self.current.borrow().clone());
@@ -629,7 +632,8 @@ fn delegated_schedule_nested_team_hold_and_review_work_through_cli() {
         gaebu(
             &pager,
             &[
-                "schedule", "dispatch", &item, "--key", "core", "--to", "worker", "--spec", &spec
+                "schedule", "dispatch", &item, "--key", "default", "--to", "worker", "--spec",
+                &spec
             ]
         ),
         1,
@@ -645,7 +649,7 @@ fn delegated_schedule_nested_team_hold_and_review_work_through_cli() {
                 "dispatch",
                 &item,
                 "--key",
-                "core",
+                "default",
                 "--to",
                 "worker",
                 "--spec",
@@ -659,11 +663,25 @@ fn delegated_schedule_nested_team_hold_and_review_work_through_cli() {
         gaebu(
             &pager,
             &[
-                "schedule", "dispatch", &item, "--key", "core", "--to", "worker", "--spec", &spec
+                "schedule", "dispatch", &item, "--key", "default", "--to", "worker", "--spec",
+                &spec
             ]
         ),
         0
     );
+    let mut brief: serde_json::Value = serde_json::from_str(&spec).unwrap();
+    brief.as_object_mut().unwrap().remove("scope");
+    let short = brief.to_string();
+    assert_eq!(
+        gaebu(
+            &pager,
+            &[
+                "schedule", "dispatch", &item, "--to", "worker", "--spec", &short
+            ]
+        ),
+        0
+    );
+    assert_eq!(store.read().unwrap().duties.len(), 1);
     let duty = store.read().unwrap().duties.keys().next().unwrap().clone();
     pager.as_session("boss-session");
     user_says(&store, "boss-session", "이 과업 잠깐 멈춰");
@@ -2065,6 +2083,43 @@ fn refresh_calls_who_once() {
             .is_empty()
     );
     assert_eq!(pager.roster_reads.get(), 1);
+
+    // Only missing or conflicting aliases need confirmation on a live host.
+    *pager.roster.borrow_mut() = Some(
+        Hosts::from_json(
+            r#"{"sessions":[
+        {"name":"boss","session":"s-boss","presence":"available"},
+        {"name":"one","session":"s-one","presence":"available"},
+        {"name":"two","session":"s-two","presence":"available"},
+        {"name":"three","session":"s-three","presence":"available"},
+        {"name":"four","session":"s-four","presence":"available"}
+    ]}"#,
+        )
+        .unwrap(),
+    );
+    pager.identity_reads.set(0);
+    assert!(
+        gaebu::identity::refresh_bindings(&store, &pager)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(pager.identity_reads.get(), 0);
+    *pager.roster.borrow_mut() = Some(
+        Hosts::from_json(
+            r#"{"sessions":[
+        {"name":"other","session":"s-one","presence":"available"},
+        {"session":"s-two","presence":"available"},
+        {"name":"three","session":"s-three","presence":"unknown"}
+    ]}"#,
+        )
+        .unwrap(),
+    );
+    assert!(
+        gaebu::identity::refresh_bindings(&store, &pager)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(pager.identity_reads.get(), 2);
 
     // A roster that cannot be read, or does not list an alias, proves nothing.
     *pager.roster.borrow_mut() = None;

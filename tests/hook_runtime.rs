@@ -104,7 +104,7 @@ fn hook_session_start_claude_full_card() {
 }
 
 #[test]
-fn hook_prompt_unchanged_rev_one_line() {
+fn hook_unchanged_prompt_records_evidence_without_output() {
     let f = Fixture::new();
     f.seed(Tool::Claude);
     let pager = FakePager(HostStatus::Live);
@@ -113,13 +113,14 @@ fn hook_prompt_unchanged_rev_one_line() {
         include_bytes!("fixtures/hooks/synthetic-claude-start.json"),
         &pager,
     );
-    let text = context(&f.run(
-        Tool::Claude,
-        include_bytes!("fixtures/hooks/synthetic-claude-prompt.json"),
-        &pager,
-    ));
-    assert_eq!(text.lines().count(), 1);
-    assert!(text.contains("변경 없음"));
+    assert!(
+        f.run(
+            Tool::Claude,
+            include_bytes!("fixtures/hooks/synthetic-claude-prompt.json"),
+            &pager
+        )
+        .is_empty()
+    );
     let events = f.store.session("fixture-claude").events().unwrap();
     assert_eq!(events.last().unwrap().kind, EventKind::UserPrompt);
     assert_eq!(
@@ -129,17 +130,23 @@ fn hook_prompt_unchanged_rev_one_line() {
 }
 
 #[test]
-fn hook_codex_every_prompt_full_card() {
+fn hook_codex_skips_repeats_but_restores_context_after_compaction() {
     let f = Fixture::new();
     f.seed(Tool::Codex);
-    for _ in 0..2 {
-        let text = context(&f.run(
-            Tool::Codex,
-            include_bytes!("fixtures/hooks/synthetic-codex-poke.json"),
-            &FakePager(HostStatus::Live),
-        ));
-        assert!(text.lines().count() > 1);
-    }
+    let pager = FakePager(HostStatus::Live);
+    let poke = include_bytes!("fixtures/hooks/synthetic-codex-poke.json");
+    assert!(context(&f.run(Tool::Codex, poke, &pager)).contains("fixture-team"));
+    assert!(f.run(Tool::Codex, poke, &pager).is_empty());
+    f.store
+        .transact(std::time::Duration::from_secs(1), |st| {
+            st.members.get_mut("m").unwrap().title = "updated-title".into();
+            Ok(())
+        })
+        .unwrap();
+    assert!(context(&f.run(Tool::Codex, poke, &pager)).contains("updated-title"));
+    assert!(f.run(Tool::Codex, poke, &pager).is_empty());
+    let compact = br#"{"session_id":"fixture-codex","hook_event_name":"PostCompact"}"#;
+    assert!(context(&f.run(Tool::Codex, compact, &pager)).contains("fixture-team"));
     let events = f.store.session("fixture-codex").events().unwrap();
     assert_eq!(events.last().unwrap().kind, EventKind::ExcludedPrompt);
     assert!(events.last().unwrap().sha256.is_some());
@@ -332,15 +339,13 @@ fn hook_changed_card_and_compaction_restore_full_context() {
         &pager,
     ));
     assert!(changed.contains("changed-title") && changed.lines().count() > 1);
-    assert_eq!(
-        context(&f.run(
+    assert!(
+        f.run(
             Tool::Claude,
             include_bytes!("fixtures/hooks/synthetic-claude-prompt.json"),
             &pager
-        ))
-        .lines()
-        .count(),
-        1
+        )
+        .is_empty()
     );
     let compact = context(&f.run(
         Tool::Claude,
@@ -351,23 +356,23 @@ fn hook_changed_card_and_compaction_restore_full_context() {
 }
 
 #[test]
-fn hook_compose_heartbeat_shortens_card_then_expires() {
+fn hook_compose_heartbeat_suppresses_duplicate_then_expires() {
     let f = Fixture::new();
     f.seed(Tool::Claude);
     let pager = FakePager(HostStatus::Live);
+    let prompt = include_bytes!("fixtures/hooks/synthetic-claude-prompt.json");
+    assert!(context(&f.run(Tool::Claude, prompt, &pager)).contains("fixture-team"));
     f.store
         .session("fixture-claude")
         .update_sighting(|s| s.compose_heartbeat = Some(now_ms()))
         .unwrap();
-    assert_eq!(
-        context(&f.run(
+    assert!(
+        f.run(
             Tool::Claude,
             include_bytes!("fixtures/hooks/synthetic-claude-start.json"),
             &pager
-        ))
-        .lines()
-        .count(),
-        1
+        )
+        .is_empty()
     );
     f.store
         .session("fixture-claude")

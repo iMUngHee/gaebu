@@ -1593,3 +1593,45 @@ fn manager_directives_in_one_turn_apply_in_order() {
         .unwrap();
     assert_eq!(f.manager_evidence(), "explicit");
 }
+
+#[test]
+fn dispatch_defaults_are_resolved_once_and_never_widen_explicit_scope() {
+    let f = Fixture::new();
+    let item = f.add("api", &[]);
+    let mut args = json!({"item":item,"assignee":f.worker_id,"spec":{"intent":"test","outcome":"deliver","decision_rights":"internals","escalate_on":[],"done_criteria":"tests"}});
+    let first = f.call("schedule_dispatch", args.clone()).unwrap();
+    let replay = f.dispatch(&item, "default").unwrap();
+    assert_eq!(first["token"], replay["token"]);
+    assert_eq!(first["duty"], replay["duty"]);
+    let doc = schedule::read_document(&f.path).unwrap();
+    assert_eq!(doc.schedule.items[0].dispatches[0].spec.scope, ["src/**"]);
+    args["spec"]["scope"] = json!(["src/lib.rs"]);
+    assert_eq!(
+        f.call("schedule_dispatch", args.clone())
+            .unwrap_err()
+            .reason,
+        Reason::Conflict
+    );
+    args["key"] = json!("parallel");
+    args["spec"]["scope"] = json!(["docs/**"]);
+    assert_eq!(
+        f.call("schedule_dispatch", args.clone())
+            .unwrap_err()
+            .reason,
+        Reason::OutOfScope
+    );
+    args["spec"]["scope"] = Value::Null;
+    assert_eq!(
+        f.call("schedule_dispatch", args.clone())
+            .unwrap_err()
+            .reason,
+        Reason::InvalidArgument
+    );
+    args["spec"]["scope"] = json!(["src/lib.rs"]);
+    f.call("schedule_dispatch", args).unwrap();
+    let doc = schedule::read_document(&f.path).unwrap();
+    assert_eq!(
+        doc.schedule.items[0].dispatches[1].spec.scope,
+        ["src/lib.rs"]
+    );
+}

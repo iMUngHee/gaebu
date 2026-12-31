@@ -16,9 +16,11 @@ use serde_json::Value;
 
 #[derive(Debug, Subcommand)]
 pub enum ScheduleCmd {
+    /// Show open work by default, or one full item by ID.
     Show {
         #[arg(conflicts_with = "all")]
         item: Option<String>,
+        /// Include completed, cancelled and archived work.
         #[arg(long)]
         all: bool,
         #[arg(long)]
@@ -117,12 +119,17 @@ pub enum Change {
     },
     Dispatch {
         item: String,
+        /// Stable retry key within the item. Defaults to "default". Use distinct keys for parallel assignments.
         #[arg(long)]
-        key: String,
+        key: Option<String>,
         #[arg(long = "to")]
         assignee: String,
+        /// JSON brief. Omit scope to take the whole item scope.
         #[arg(long)]
         spec: String,
+        /// Refuse a stale item, including a scope changed since inspection.
+        #[arg(long)]
+        expected_revision: Option<u64>,
         #[arg(long)]
         predecessor: Option<String>,
     },
@@ -307,6 +314,7 @@ fn change(store: &Store, caller: &identity::Caller, cmd: Change) -> Result<Value
             key,
             assignee,
             spec,
+            expected_revision,
             predecessor,
         } => schedule::dispatch_item(
             store,
@@ -317,7 +325,7 @@ fn change(store: &Store, caller: &identity::Caller, cmd: Change) -> Result<Value
                 assignee,
                 spec: json_arg("--spec", &spec)?,
                 predecessor,
-                expected_revision: None,
+                expected_revision,
             },
         ),
         Change::Reconcile { item, token } => {

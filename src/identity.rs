@@ -128,18 +128,18 @@ pub fn refresh_bindings(store: &Store, pager: &dyn Pager) -> Result<Vec<String>>
         let Some(session) = member.binding.session_id.as_deref() else {
             continue;
         };
-        let status = hosts
-            .get_or_insert_with(|| pager.hosts())
-            .as_ref()
-            .map_or(crate::pager::HostStatus::Unknown, |hosts| {
-                hosts.status(&member.binding)
-            });
-        let reason = if status == crate::pager::HostStatus::Gone {
-            Some("pager_gone")
-        } else if status == crate::pager::HostStatus::Unknown {
-            None
-        } else {
-            match pager.whoami(Some(session)) {
+        let Ok(roster) = hosts.get_or_insert_with(|| pager.hosts()) else {
+            break;
+        };
+        let reason = match roster.status(&member.binding) {
+            crate::pager::HostStatus::Gone => Some("pager_gone"),
+            crate::pager::HostStatus::Unknown => None,
+            crate::pager::HostStatus::Live
+                if roster.confirms_alias(session, &member.binding.alias) =>
+            {
+                None
+            }
+            crate::pager::HostStatus::Live => match pager.whoami(Some(session)) {
                 Ok(who)
                     if who.session_id == session
                         && who
@@ -150,7 +150,7 @@ pub fn refresh_bindings(store: &Store, pager: &dyn Pager) -> Result<Vec<String>>
                     Some("alias_moved")
                 }
                 _ => None,
-            }
+            },
         };
         if let Some(reason) = reason {
             observations.push((member.id.clone(), member.binding.clone(), reason));

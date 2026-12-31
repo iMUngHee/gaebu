@@ -193,8 +193,24 @@ and joined runtime duties; duty status is not copied into Markdown.
 
 ## Dispatch, recover and review
 
-The task master issues a worker duty with a stable key for each independent
-piece of work:
+The task master can dispatch one worker for the whole item without copying
+paths or inventing a key. The task master still needs authority over the
+full scope.
+
+```sh
+gaebu schedule dispatch w-1 --to worker-a \
+  --spec '{"intent":"Enable search","outcome":"Search API","decision_rights":"Implementation internals","escalate_on":["Public API change"],"done_criteria":"Tests and integration evidence"}'
+```
+
+Omitting `spec.scope` takes the whole item scope under the Schedule lock.
+Supply a narrower list for a subset. An explicit `null` is invalid.
+Pass `--expected-revision` to refuse changes since inspection. Omitted
+`--key` means the literal `default` within this item. A retry with the
+same resolved manifest reuses the same duty. These defaults also apply to
+MCP `schedule_dispatch` (`key`, `spec.scope`, `expected_revision`).
+
+For parallel assignments use a distinct stable key per independent piece.
+Here the assignment has its own key and an explicit scope.
 
 ```sh
 gaebu schedule dispatch w-1 --key api --to worker-a \
@@ -223,6 +239,9 @@ owner may change under revision checks. After dispatch, its semantic contract
 is immutable; changing priority remains possible. Completed work cannot silently
 acquire a different scope or dependencies under old acceptance evidence. Corrected
 work needs an explicit retired predecessor and a fresh dispatch token.
+`duty amend` cannot rewrite a linked manifest. For a sequencing clarification
+that leaves the agreed terms intact, use `gaebu record --kind change --ref
+<duty> <text>` and tell the affected worker.
 
 ```sh
 gaebu schedule retire w-1 <token> --reason 'Known attempt terminated'

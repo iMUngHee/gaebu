@@ -198,6 +198,31 @@ fn presence_follows_the_bound_session_when_an_alias_changes_hands() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn closed_stdout_is_not_a_successful_pager_exit() {
+    use gaebu::pager::CliPager;
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("gaebu-pager-exit-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let _cleanup = common::RemoveOnDrop(dir.clone());
+    let pager = CliPager {
+        timeout: std::time::Duration::from_millis(250),
+        program: dir.join("pager"),
+    };
+    for tail in ["exit 1", "exec sleep 5"] {
+        std::fs::write(&pager.program, format!("#!/bin/sh\nprintf 'session: example (via native)\\nname: example\\n'\nexec 1>&-\n{tail}\n")).unwrap();
+        std::fs::set_permissions(&pager.program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let error = pager.whoami(None).unwrap_err();
+        assert_eq!(error.reason, Reason::PagerUnavailable);
+        assert!(error.message.contains(if tail == "exit 1" {
+            "exited"
+        } else {
+            "timeout"
+        }));
+    }
+}
+
 /// The real adapter, run against a script that records how it was called.
 #[cfg(unix)]
 #[test]

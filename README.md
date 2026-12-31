@@ -168,8 +168,8 @@ composer-stamped prompts as stronger evidence, and shows a roster pane
 `/resume` or `/branch` changes the session id, all of them drop the old
 session's card at once and read the new one's. When a later read of the card
 fails, the section keeps the last one under a single `[STALE]` line. While its
-`prompt.compose` hook reports adding the section, the shell hook sends only a
-one-line card. On a machine with managed settings, or in Team and Enterprise
+`prompt.compose` hook reports adding the section, the shell hook omits its
+duplicate. On a machine with managed settings, or in Team and Enterprise
 organizations, `cc-plugin-sec-default` passes `prompt.compose` on past
 installed plugins, so the section never lands and the shell hook sends its
 cards as it does without the mod. Load it with `claude --plugin-dir mod` or
@@ -207,6 +207,11 @@ without a message. Trust is stored per machine in `~/.codex/config.toml`
 PowerShell must read its stdin as UTF-8, or non-ASCII prompts arrive garbled and
 root directives quoting them are refused.
 
+Both hooks send a full card at session start and on `PostCompact` when the
+host sends it, unless the Claude mod supplies the card. Ordinary prompts
+still get recorded. The hook adds a card only when its content changes.
+Use `gaebu me` to recover context after a reset without a hook event.
+
 ## Everyday commands
 
 ```sh
@@ -214,7 +219,7 @@ gaebu me                         # my card and duties
 gaebu board                      # the whole roster
 gaebu stalled                    # work waiting on a resting session
 gaebu stalled --notify           # report it; for a timer (docs/stalled.md)
-gaebu schedule show              # operational queue, review and next decisions
+gaebu schedule show              # open work and next decisions (--all adds history)
 gaebu duty show d-12              # full contract, including completed work
 gaebu bu open --head nuzu --verbs assign,open --scope 'src/**'
 gaebu duty issue --to bepo --outcome "hook adapter" --scope src/hook.rs \

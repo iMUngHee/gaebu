@@ -126,7 +126,7 @@ fn run_budget(
     let session_write_budget = store::SESSION_LOCK_DEADLINE + Duration::from_secs(1);
     let mut event = String::new();
     let mut member_known = false;
-    let result = (|| -> Result<Option<String>> {
+    let result = (|| -> Result<()> {
         let mut raw = Vec::new();
         stdin.take(1_048_577).read_to_end(&mut raw).map_err(|e| {
             mark_failed_input(store, &raw);
@@ -142,14 +142,14 @@ fn run_budget(
         })?;
         if input.session_id.is_empty() {
             mark_failed_input(store, &raw);
-            return Ok(None);
+            return Ok(());
         }
         event = input.hook_event_name;
         if !matches!(
             event.as_str(),
             "SessionStart" | "UserPromptSubmit" | "PostCompact" | "Stop"
         ) {
-            return Ok(None);
+            return Ok(());
         }
         let tasks = input.background_tasks.as_deref().unwrap_or_default();
         // Even a monitor may carry a private command line.
@@ -229,11 +229,19 @@ fn run_budget(
             eprintln!("gaebu: hook event not recorded: {e}");
         }
         let mut sighting = session.sighting()?;
-        let previous_hash = sighting.last_card_hash.clone();
+        let mod_composes = tool == Tool::Claude
+            && sighting
+                .compose_heartbeat
+                .is_some_and(|t| now.saturating_sub(t) < 3_600_000);
         if remaining() >= session_write_budget {
             if let Err(e) = session.update_sighting(|s| {
                 s.tool = Some(tool);
                 s.last_seen = Some(now);
+                // A compacted context or an expired composer needs a fresh card,
+                // even if the next full write fails.
+                if mod_composes || matches!(event.as_str(), "SessionStart" | "PostCompact") {
+                    s.last_card_hash = None;
+                }
             }) {
                 eprintln!("gaebu: hook sighting not recorded: {e}");
             } else {
@@ -241,7 +249,7 @@ fn run_budget(
             }
         }
         if event == "Stop" {
-            return Ok(None);
+            return Ok(());
         }
         if remaining().is_zero() {
             return Err(Error::new(Reason::Busy, "hook budget exhausted"));
@@ -319,65 +327,40 @@ fn run_budget(
             }
         }
         let Some(member) = authz::bound_seat(&st, &input.session_id) else {
-            return Ok(None);
+            return Ok(());
         };
+        // Only a recent compose stamp proves the mod supplied the card.
+        // Seat confirmation and prompt recording above still run.
+        if mod_composes {
+            return Ok(());
+        }
         if remaining().is_zero() {
             return Err(Error::new(Reason::Busy, "hook budget exhausted"));
         }
         let Some(mut card) = card::build(&st, &member.id, now, sighting.last_seen) else {
-            return Ok(None);
+            return Ok(());
         };
         card::enrich(store, &st, &mut card);
-        // The mod adds the full card to the system prompt from prompt.compose
-        // and stamps when it does. A mod that is alive is not enough: with
-        // managed settings, or in Team and Enterprise organizations,
-        // cc-plugin-sec-default passes prompt.compose on past it, the section
-        // never lands, no stamp arrives, and the cards are the hook's as
-        // without a mod.
-        let mod_composes = tool == Tool::Claude
-            && sighting
-                .compose_heartbeat
-                .is_some_and(|t| now.saturating_sub(t) < 3_600_000);
-        let full = !mod_composes
-            && (tool == Tool::Codex
-                || event != "UserPromptSubmit"
-                || previous_hash.as_deref() != Some(&card.hash));
-        let text = if full {
-            card::render(&card)
-        } else {
-            card::one_line(&card)
-        };
-        // Remember only a full card actually written to the host. A short
-        // mod-owned card must not suppress the next fallback full card.
-        Ok(Some(if full {
-            emit(stdout, &event, &text)?;
-            if remaining() >= session_write_budget
-                && let Err(e) = session.update_sighting(|s| s.last_card_hash = Some(card.hash))
-            {
-                eprintln!("gaebu: hook card hash not recorded: {e}");
-            }
-            String::new()
-        } else {
-            text
-        }))
+        if event == "UserPromptSubmit" && sighting.last_card_hash.as_ref() == Some(&card.hash) {
+            return Ok(());
+        }
+        emit(stdout, &event, &card::render(&card))?;
+        if remaining() >= session_write_budget
+            && let Err(e) = session.update_sighting(|s| s.last_card_hash = Some(card.hash))
+        {
+            eprintln!("gaebu: hook card hash not recorded: {e}");
+        }
+        Ok(())
     })();
-    match result {
-        Ok(Some(text)) if !text.is_empty() => {
-            if let Err(e) = emit(stdout, &event, &text) {
-                eprintln!("gaebu: hook output: {e}");
-            }
+    if let Err(e) = result {
+        eprintln!("gaebu: hook: {e}");
+        if member_known && event != "Stop" && e.reason == Reason::Busy {
+            let _ = emit(
+                stdout,
+                &event,
+                "gaebu: 상태 확인 시간 초과 — `gaebu me`로 다시 확인",
+            );
         }
-        Err(e) => {
-            eprintln!("gaebu: hook: {e}");
-            if member_known && event != "Stop" && e.reason == Reason::Busy {
-                let _ = emit(
-                    stdout,
-                    &event,
-                    "gaebu: 상태 확인 시간 초과 — `gaebu me`로 다시 확인",
-                );
-            }
-        }
-        _ => {}
     }
 }
 

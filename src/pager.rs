@@ -32,7 +32,7 @@ pub enum HostStatus {
 /// the bound session whenever the roster identifies it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Hosts {
-    Sessions(BTreeMap<String, HostStatus>),
+    Sessions(BTreeMap<String, (HostStatus, Option<String>)>),
     Aliases(BTreeMap<String, HostStatus>),
     Uniform(HostStatus),
 }
@@ -47,6 +47,7 @@ impl Hosts {
         struct Row {
             session: String,
             presence: HostStatus,
+            name: Option<String>,
         }
         let roster: Roster = serde_json::from_str(text).map_err(|e| {
             Error::new(
@@ -58,7 +59,7 @@ impl Hosts {
             roster
                 .sessions
                 .into_iter()
-                .map(|row| (row.session, row.presence))
+                .map(|row| (row.session, (row.presence, row.name)))
                 .collect(),
         ))
     }
@@ -71,9 +72,19 @@ impl Hosts {
         Self::Uniform(status)
     }
 
+    /// An alias-only roster cannot confirm that the seat still belongs to this session.
+    pub fn confirms_alias(&self, session: &str, alias: &str) -> bool {
+        matches!(self, Self::Sessions(rows)
+            if rows.get(session).and_then(|(_, name)| name.as_deref()) == Some(alias))
+    }
+
     pub fn status(&self, binding: &Binding) -> HostStatus {
         match self {
-            Self::Sessions(rows) => binding.session_id.as_ref().and_then(|id| rows.get(id)),
+            Self::Sessions(rows) => binding
+                .session_id
+                .as_ref()
+                .and_then(|id| rows.get(id))
+                .map(|(status, _)| status),
             Self::Aliases(rows) => rows.get(&binding.alias),
             Self::Uniform(status) => Some(status),
         }
@@ -197,21 +208,22 @@ impl CliPager {
             let result = pipe.take(1_048_576).read_to_end(&mut bytes).map(|_| bytes);
             let _ = tx.send(result);
         });
+        // Wake on pipe closure instead of rounding every call up to a poll.
+        // Closing stdout alone does not establish that the process exited.
+        let output = rx.recv_timeout(self.timeout.saturating_sub(started.elapsed()));
         loop {
             match child.try_wait() {
                 Ok(Some(status)) => {
                     if !status.success() {
                         return Err(fail(format!("pager exited {status}")));
                     }
-                    let remaining = self.timeout.saturating_sub(started.elapsed());
-                    let bytes = rx
-                        .recv_timeout(remaining)
+                    let bytes = output
                         .map_err(|_| fail("pager output timeout".into()))?
                         .map_err(|e| fail(e.to_string()))?;
                     return String::from_utf8(bytes).map_err(|e| fail(e.to_string()));
                 }
                 Ok(None) if started.elapsed() < self.timeout => {
-                    std::thread::sleep(Duration::from_millis(5));
+                    std::thread::sleep(Duration::from_millis(1));
                 }
                 outcome => {
                     let _ = child.kill();
