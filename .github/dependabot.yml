@@ -8,3 +8,6 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    ignore:
+      # Its tag is the oldest Rust that Gaebu supports, not a version to update.
+      - dependency-name: dtolnay/rust-toolchain
