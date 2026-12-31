@@ -1,7 +1,8 @@
 mod common;
 
 use gaebu::{
-    Reason, Result, authz, command, evidence,
+    Reason, Result, authz, command,
+    evidence::{self, Directive},
     identity::{Caller, Source as CallerSource},
     model::*,
     ops::{self, SeedSpec},
@@ -17,6 +18,11 @@ use std::{
 };
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
+
+/// The words the human just said in the caller's session.
+fn said<'a>(store: &'a Store, caller: &'a Caller, words: &'a str) -> Directive<'a> {
+    Directive::read(store, &caller.session_id, words, false).unwrap()
+}
 
 struct QuietPager;
 impl Pager for QuietPager {
@@ -1045,8 +1051,7 @@ fn handoff_preserves_item_hold_until_human_release() {
         &f.teams[0].root,
         &item,
         "next review",
-        words,
-        false,
+        &said(&f.store, &f.teams[0].root, words),
     )
     .unwrap();
     let before = schedule::read_document(&f.path).unwrap().schedule.items[0]
@@ -1079,7 +1084,13 @@ fn handoff_preserves_item_hold_until_human_release() {
     );
     let words = "release the inherited item after its review";
     f.prompt(1, words);
-    schedule::release_item(&f.store, &f.teams[1].root, &item, words, false).unwrap();
+    schedule::release_item(
+        &f.store,
+        &f.teams[1].root,
+        &item,
+        &said(&f.store, &f.teams[1].root, words),
+    )
+    .unwrap();
     schedule::reserve(
         &f.store,
         &f.teams[1].root,
@@ -1758,8 +1769,13 @@ fn releasing_an_item_without_a_hold_is_refused() {
     let item = f.add("never held", &[]);
     let words = "release this item, it may continue";
     f.prompt(0, words);
-    let error =
-        schedule::release_item(&f.store, &f.teams[0].root, &item, words, false).unwrap_err();
+    let error = schedule::release_item(
+        &f.store,
+        &f.teams[0].root,
+        &item,
+        &said(&f.store, &f.teams[0].root, words),
+    )
+    .unwrap_err();
     assert_eq!(error.reason, Reason::NotFound);
 }
 
@@ -1780,8 +1796,7 @@ fn item_hold_refuses_words_older_than_purged_history() {
         &f.teams[0].root,
         &item,
         "next review",
-        words,
-        false,
+        &said(&f.store, &f.teams[0].root, words),
     )
     .unwrap_err();
     assert_eq!(error.reason, Reason::NoUserEvidence);
@@ -1808,8 +1823,7 @@ fn schedule_change_is_refused_when_the_session_changed_teams_while_waiting() {
                 &f.teams[0].root,
                 &item,
                 "next review",
-                words,
-                false,
+                &said(&f.store, &f.teams[0].root, words),
             )
         });
         // Normally long enough for the call to have read its team and to wait
@@ -1886,17 +1900,27 @@ fn stale_release_does_not_lift_a_newer_item_hold() {
         &f.teams[0].root,
         &item,
         "next review",
-        words,
-        false,
+        &said(&f.store, &f.teams[0].root, words),
     )
     .unwrap();
-    let error =
-        schedule::release_item(&f.store, &f.teams[0].worker, &item, stale, false).unwrap_err();
+    let error = schedule::release_item(
+        &f.store,
+        &f.teams[0].worker,
+        &item,
+        &said(&f.store, &f.teams[0].worker, stale),
+    )
+    .unwrap_err();
     assert_eq!(error.reason, Reason::NoUserEvidence, "{error}");
     std::thread::sleep(std::time::Duration::from_millis(5));
     let newer = "release this item, I reviewed it";
     f.prompt(0, newer);
-    schedule::release_item(&f.store, &f.teams[0].root, &item, newer, false).unwrap();
+    schedule::release_item(
+        &f.store,
+        &f.teams[0].root,
+        &item,
+        &said(&f.store, &f.teams[0].root, newer),
+    )
+    .unwrap();
 }
 
 /// What reaches the commander's session, as the hook of its host reports it.
@@ -1918,16 +1942,8 @@ fn every_root_path_passes_over_a_notice_and_nothing_else() {
             let team = &f.teams[side];
             let cancel =
                 |st: &mut State, now, ev: &Evidence| ops::root_cancel_team(st, now, ev, &team.id);
-            command::root(
-                &f.store,
-                &QuietPager,
-                &team.root,
-                WORDS,
-                false,
-                cancel,
-                |_| {},
-            )
-            .map(drop)
+            let words = Directive::read(&f.store, &team.root.session_id, WORDS, false)?;
+            command::root(&f.store, &QuietPager, &team.root, &words, cancel, |_| {}).map(drop)
         }),
         ("schedule hold", 0, |f, side| {
             let item = f.add("work", &[]);
@@ -1936,8 +1952,7 @@ fn every_root_path_passes_over_a_notice_and_nothing_else() {
                 &f.teams[side].root,
                 &item,
                 "next review",
-                WORDS,
-                false,
+                &Directive::read(&f.store, &f.teams[side].root.session_id, WORDS, false)?,
             )
             .map(drop)
         }),

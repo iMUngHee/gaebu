@@ -5,7 +5,7 @@
 
 use crate::authz::{resolve_bu, resolve_member};
 use crate::error::{Error, Reason, Result};
-use crate::evidence;
+use crate::evidence::{self, Away, Directive};
 use crate::identity::{self, Caller};
 use crate::model::{Actor, DutyStatus, LeaseMode, RecordKind, State, Tool, Verb, now_ms};
 use crate::ops::{self, DutySpec, Outcome, SeedSpec};
@@ -196,7 +196,8 @@ enum Cmd {
         escalation: String,
         #[arg(required_unless_present = "evidence", conflicts_with = "evidence")]
         answer: Option<String>,
-        /// The human's reply: their whole current prompt.
+        /// The human's reply: their whole current prompt, or their whole answer on
+        /// Discord.
         #[arg(long)]
         evidence: Option<String>,
     },
@@ -629,7 +630,7 @@ fn member_op(
     Ok(())
 }
 
-/// Run a root directive and print what it did.
+/// Run a root directive that only the current turn's words back.
 fn root_op(
     store: &Store,
     pager: &dyn Pager,
@@ -639,7 +640,20 @@ fn root_op(
     f: impl FnOnce(&mut State, u64, &crate::model::Evidence) -> Result<Outcome>,
 ) -> Result<()> {
     let caller = mutating_caller(pager)?;
-    command::root(store, pager, &caller, quote, explicit, f, |done| {
+    let words = Directive::read(store, &caller.session_id, quote, explicit)?;
+    directed(store, pager, json, &caller, &words, f)
+}
+
+/// Run a root directive on the human's `words` and print what it did.
+fn directed(
+    store: &Store,
+    pager: &dyn Pager,
+    json: bool,
+    caller: &Caller,
+    words: &Directive<'_>,
+    f: impl FnOnce(&mut State, u64, &crate::model::Evidence) -> Result<Outcome>,
+) -> Result<()> {
+    command::root(store, pager, caller, words, f, |done| {
         print_outcome(json, done)
     })?;
     Ok(())
@@ -888,7 +902,10 @@ fn dispatch(cmd: Cmd, json: bool, pager: &dyn Pager) -> Result<()> {
             explicit,
         } => {
             let store = open_store()?;
-            root_op(&store, pager, json, &evidence, explicit, |st, now, ev| {
+            let caller = mutating_caller(pager)?;
+            let (session, away) = (&caller.session_id, Some(&Away::Stop));
+            let words = Directive::read_away(&store, pager, session, &evidence, explicit, away)?;
+            directed(&store, pager, json, &caller, &words, |st, now, ev| {
                 ops::root_hold(st, now, ev, &target, &until)
             })
         }
@@ -898,7 +915,14 @@ fn dispatch(cmd: Cmd, json: bool, pager: &dyn Pager) -> Result<()> {
             explicit,
         } => {
             let store = open_store()?;
-            root_op(&store, pager, json, &evidence, explicit, |st, now, ev| {
+            let caller = mutating_caller(pager)?;
+            let session = &caller.session_id;
+            let away = Some(&Away::Card {
+                command: format!("gaebu release {target}"),
+                hold: ops::shown_hold(&store.read()?, session, &target),
+            });
+            let words = Directive::read_away(&store, pager, session, &evidence, explicit, away)?;
+            directed(&store, pager, json, &caller, &words, |st, now, ev| {
                 ops::root_release(st, now, ev, &target)
             })
         }
@@ -1228,10 +1252,15 @@ fn dispatch(cmd: Cmd, json: bool, pager: &dyn Pager) -> Result<()> {
         } => {
             let store = open_store()?;
             match evidence {
-                Some(quote) => root_op(&store, pager, json, &quote, false, |st, now, ev| {
-                    let words = evidence::quoted_prompt(&store, ev)?;
-                    ops::root_answer(st, now, ev, &escalation, &words)
-                }),
+                Some(quote) => {
+                    let caller = mutating_caller(pager)?;
+                    let (session, away) = (&caller.session_id, Some(&Away::Answer));
+                    let words = Directive::read_away(&store, pager, session, &quote, false, away)?;
+                    directed(&store, pager, json, &caller, &words, |st, now, ev| {
+                        let words = evidence::quoted_prompt(&store, ev)?;
+                        ops::root_answer(st, now, ev, &escalation, &words)
+                    })
+                }
                 None => member_op(&store, pager, json, |st, now, actor| {
                     let answer = answer.as_deref().unwrap_or_default();
                     ops::escalation_answer(st, now, actor, &escalation, answer)

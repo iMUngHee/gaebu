@@ -120,6 +120,11 @@ pub trait Pager {
     fn whoami(&self, session: Option<&str>) -> Result<WhoAmI>;
     /// `pager who --all`, read once for every alias.
     fn hosts(&self) -> Result<Hosts>;
+    /// `pager export`: every stored mail, one JSON object a line. Unlike a
+    /// listing, it marks nothing as read. A pager that keeps no mail has none.
+    fn export(&self) -> Result<String> {
+        Ok(String::new())
+    }
     /// `pager send --event <event> --kind <kind> <target> <body>`.
     fn send(&self, message: &Message<'_>) -> Result<()>;
 }
@@ -164,6 +169,10 @@ impl Pager for CliPager {
         }
     }
 
+    fn export(&self) -> Result<String> {
+        self.output_up_to(&["export"], 1 << 30)
+    }
+
     fn send(&self, message: &Message<'_>) -> Result<()> {
         self.output(&send_args(message)).map(|_| ())
     }
@@ -188,6 +197,10 @@ pub fn send_args<'a>(message: &Message<'a>) -> Vec<&'a str> {
 
 impl CliPager {
     fn output(&self, args: &[&str]) -> Result<String> {
+        self.output_up_to(args, 1 << 20)
+    }
+
+    fn output_up_to(&self, args: &[&str], limit: u64) -> Result<String> {
         let started = Instant::now();
         let fail = |message: String| Error::new(Reason::PagerUnavailable, message);
         let mut child = Command::new(&self.program)
@@ -205,7 +218,7 @@ impl CliPager {
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let mut bytes = Vec::new();
-            let result = pipe.take(1_048_576).read_to_end(&mut bytes).map(|_| bytes);
+            let result = pipe.take(limit).read_to_end(&mut bytes).map(|_| bytes);
             let _ = tx.send(result);
         });
         // Wake on pipe closure instead of rounding every call up to a poll.

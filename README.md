@@ -70,7 +70,9 @@ See [schedules and nested units](docs/schedules.md) for setup and recovery.
 6. The user can stop work in their own words ("잠깐 멈춰, 내가 확인할 때까지").
    The agent runs `gaebu hold <duty|bu> --until "..." --evidence "..."`, and the
    work stays held until the user lifts it with `gaebu release`. Questions,
-   peer messages and bot feedback never lift a hold.
+   peer messages and bot feedback never lift a hold. With
+   [meolli](https://github.com/iMUngHee/meolli) the user can also stop work and
+   answer questions on Discord, and lift a hold with a button there.
 7. Members are interrupted only for changes they must act on. Everything else
    waits for the next position card, and the roster lists each duty by stage
    (보류, 답변 대기, 수락 대기, 막힘, 자리 빔, 진행).

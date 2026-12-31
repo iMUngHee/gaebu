@@ -15,6 +15,7 @@ pub mod card;
 pub mod cli;
 pub mod command;
 pub mod compact;
+mod discord;
 pub mod error;
 pub mod evidence;
 pub mod hook;

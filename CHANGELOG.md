@@ -9,6 +9,36 @@ Each entry says what changed for someone running Gaebu: commands, refusals,
 cards, state, the mod. It also says whether an older binary can still read
 the state, and anything to do after upgrading.
 
+## 0.14.0 — 2026-12-31
+
+### Added
+
+- The human can stop work, lift a hold and answer a question on Discord
+  through meolli, while nobody is at the terminal. `gaebu hold`, `gaebu
+  release`, `gaebu answer --evidence`, and `gaebu schedule hold` and
+  `release` look there when the current turn holds no such words.
+  - `hold` takes what the human wrote to that session in the last day.
+  - `answer` takes the whole of such a message or the choice they pressed,
+    until their next prompt in that session's terminal.
+  - `release` takes only a yes to a `meolli approve` card that shows the
+    release and the hold, until the human writes something else. The
+    refusal prints the card to send and the command to run after it.
+- The team record names the Discord mail behind an answer, or behind the
+  hold or release of a duty or bu.
+
+### Changed
+
+- The release of a Schedule item is recorded, so words older than it can
+  no longer hold the item again.
+
+### Upgrading
+
+Install the binary; this needs a pager with `export`. Nothing changes
+where pager has no Discord mail, and every other root directive still
+needs the terminal. The state format is unchanged, and 0.13.1 reads the
+same records. The rules in `rules/gaebu.md` gained one line; copy it if
+you keep a copy.
+
 ## 0.13.1 — 2026-12-31
 
 ### Changed

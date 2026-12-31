@@ -280,7 +280,8 @@ pub enum GrantStatus {
 pub enum Attest {
     /// Claude mod `prompt.submit` with engine-stamped `origin.kind == composer`.
     Composer,
-    /// Hook UserPromptSubmit that passed the exclusion rules.
+    /// Hook UserPromptSubmit that passed the exclusion rules, or a mail in which
+    /// meolli names the human.
     HookFiltered,
     /// `gaebu dev seed` on a non-default home. Never valid in the default store.
     Fixture,
@@ -302,6 +303,7 @@ pub enum Strength {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Evidence {
     pub session_id: String,
+    /// The prompt in the session's log, or `Evidence::by_mail` of a pager mail.
     pub prompt_seq: u64,
     pub sha256: String,
     pub attest: Attest,
@@ -309,6 +311,24 @@ pub struct Evidence {
     pub at: Ms,
     #[serde(default)]
     pub strength: Strength,
+}
+
+impl Evidence {
+    /// Sets mail numbers apart from the prompts of a session and from the clock
+    /// time a fixture has here, and is still exact in JavaScript. A field of its
+    /// own would keep an older binary from reading the Schedule, which refuses
+    /// unknown ones.
+    const MAIL: u64 = 1 << 52;
+
+    /// The `prompt_seq` of words that came by pager mail.
+    pub fn by_mail(id: u64) -> u64 {
+        Self::MAIL | id
+    }
+
+    /// The pager mail that brought the words, when no prompt did.
+    pub fn mail(&self) -> Option<u64> {
+        (self.prompt_seq >= Self::MAIL).then_some(self.prompt_seq ^ Self::MAIL)
+    }
 }
 
 /// A human hold: set and lifted only through root evidence. Questions, new

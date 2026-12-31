@@ -23,7 +23,7 @@ pub fn root_hold(
         return refuse(Reason::InvalidArgument, "until must be 1-120 characters");
     }
     let key = root_key(ev, "hold", target);
-    let (team, author) = hold_target(st, ev, target)?;
+    let (team, author) = hold_target(st, &ev.session_id, target)?;
     if let Some(duty) = st.duties.get(target)
         && !duty.status.is_open()
     {
@@ -42,7 +42,7 @@ pub fn root_hold(
             format!("bu {bu} is cancelled or closed; there is no work to hold"),
         );
     }
-    refuse_overruled(st, ev, "release", target)?;
+    refuse_overruled(st, ev, "release", target, target)?;
     let hold = Hold {
         evidence: ev.clone(),
         until: until.into(),
@@ -67,10 +67,66 @@ pub fn root_hold(
         now,
         &author,
         &affected,
-        &format!("{target} held until: {until}"),
+        &format!("{target} held until: {until}{}", by_mail(ev)),
         Notify::Act(NoticeKind::Release),
     );
     Ok(out("held", vec![target.into()]))
+}
+
+/// A hold as a card shows it to the human who lifts it.
+pub struct ShownHold {
+    /// Its id, name and release condition.
+    pub label: String,
+    /// When the human said the words that set it. A yes from before is not about
+    /// this hold.
+    pub since: Ms,
+}
+
+/// The hold on a duty or bu, for a card. A session reads it only for its own team.
+pub fn shown_hold(st: &State, session: &str, target: &str) -> Option<ShownHold> {
+    hold_target(st, session, target).ok()?;
+    let (name, hold) = match st.duties.get(target) {
+        Some(duty) => (&duty.outcome, &duty.hold),
+        None => st.bus.get(target).map(|bu| (&bu.name, &bu.hold))?,
+    };
+    hold.as_ref().map(|hold| show_hold(target, name, hold))
+}
+
+/// The label is one line of what a person can see, because meolli refuses a card
+/// that shows a target otherwise.
+pub(crate) fn show_hold(id: &str, name: &str, hold: &Hold) -> ShownHold {
+    let seen = |text: &str| {
+        let text: String = text.chars().filter(|c| !is_unseen(*c)).collect();
+        text.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    let mut name = seen(name);
+    if let Some((end, _)) = name.char_indices().nth(100) {
+        name.truncate(end);
+        name.push('…');
+    }
+    ShownHold {
+        label: format!("{id} · {name} · {}", seen(&hold.until)),
+        since: hold.evidence.at,
+    }
+}
+
+/// The marks that a card's target may not hold: a backtick ends it, and the
+/// others hide, join or reorder text.
+fn is_unseen(c: char) -> bool {
+    (c.is_control() && !c.is_whitespace())
+        || matches!(c,
+            '`' | '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}'
+            | '\u{17b5}' | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}'
+            | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}'
+            | '\u{1bca0}'..='\u{1bca3}' | '\u{1d159}' | '\u{1d173}'..='\u{1d17a}'
+            | '\u{e0000}'..='\u{e0fff}')
+}
+
+/// Names the mail that brought the words, so the record leads back to it.
+pub(super) fn by_mail(ev: &Evidence) -> String {
+    ev.mail()
+        .map_or_else(String::new, |id| format!(" (Discord mail #{id})"))
 }
 
 /// Root directive: lift the human hold on a duty or bu. Holds above or below
@@ -78,7 +134,7 @@ pub fn root_hold(
 pub fn root_release(st: &mut State, now: Ms, ev: &Evidence, target: &str) -> Result<Outcome> {
     require_root_evidence(st, ev)?;
     let key = root_key(ev, "release", target);
-    let (team, author) = hold_target(st, ev, target)?;
+    let (team, author) = hold_target(st, &ev.session_id, target)?;
     let released = st.root_actions.contains_key(&key);
     let slot = hold_slot(st, target)?;
     if let Some(hold) = slot {
@@ -107,8 +163,10 @@ pub fn root_release(st: &mut State, now: Ms, ev: &Evidence, target: &str) -> Res
         &author,
         &affected,
         &format!(
-            "{target} released (held for '{}', released for '{}')",
-            old.evidence.quote, ev.quote
+            "{target} released (held for '{}', released for '{}'){}",
+            old.evidence.quote,
+            ev.quote,
+            by_mail(ev)
         ),
         Notify::Act(NoticeKind::Update),
     );
@@ -134,7 +192,7 @@ pub(crate) fn may_release(hold: &Hold, ev: &Evidence) -> Result<()> {
 }
 
 /// The team of a hold target and the caller's member in it.
-fn hold_target(st: &State, ev: &Evidence, target: &str) -> Result<(String, String)> {
+fn hold_target(st: &State, session: &str, target: &str) -> Result<(String, String)> {
     let team = if let Some(d) = st.duties.get(target) {
         d.team.clone()
     } else if let Some(b) = st.bus.get(target) {
@@ -142,7 +200,7 @@ fn hold_target(st: &State, ev: &Evidence, target: &str) -> Result<(String, Strin
     } else {
         return refuse(Reason::NotFound, "hold target must be a duty or bu id");
     };
-    let caller = authz::bound_seat(st, &ev.session_id)
+    let caller = authz::bound_seat(st, session)
         .filter(|m| m.team == team)
         .ok_or_else(|| Error::new(Reason::NotMember, "caller session is not in that team"))?;
     Ok((team, caller.id.clone()))

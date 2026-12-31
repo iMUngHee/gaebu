@@ -28,8 +28,8 @@ pub use duty::{
 pub use escalation::{
     escalate, escalation_answer, escalation_withdraw, root_answer, settle_escalations,
 };
-pub(crate) use hold::may_release;
-pub use hold::{root_hold, root_release};
+pub use hold::{ShownHold, root_hold, root_release, shown_hold};
+pub(crate) use hold::{may_release, show_hold};
 pub(crate) use lease::conflicting_leases;
 pub use lease::{expire_leases, lease_acquire, lease_force_release, lease_release, lease_renew};
 pub(crate) use notice::record_change;
@@ -37,7 +37,9 @@ pub use notice::{Notify, record_add};
 pub use org::{
     BuFormSpec, bu_cancel, bu_close, bu_form, bu_open, grant, member_add, member_move, revoke,
 };
-pub(crate) use root::{Names, refuse_moved, require_root_evidence, root_done, root_key};
+pub(crate) use root::{
+    Names, refuse_moved, refuse_overruled, require_root_evidence, root_done, root_key,
+};
 pub use root::{root_appoint, root_assign, root_cancel_team, root_dismiss, root_rebind};
 pub use seat::{bind_own_seat, confirm_binding, mark_vacant, member_rebind};
 pub use seed::{SeedSpec, dev_seed};
@@ -49,7 +51,7 @@ use duty::find_duty;
 use lease::ttl;
 use notice::changed;
 use org::{add_member, below, cancel_bu};
-use root::{freed, refuse_overruled, same_prompt};
+use root::{freed, same_prompt};
 use seat::{pending, rebind};
 use title::{holds_liaison_title, pick_title, retitle, staff_seat};
 

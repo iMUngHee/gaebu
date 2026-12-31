@@ -2,12 +2,15 @@
 //!
 //! The hook classifies each UserPromptSubmit prompt as a user prompt or an
 //! excluded one (pager pokes, cross-session wrappers, notifications). Root
-//! directives must quote the caller session's current-turn user prompt.
+//! directives must quote the caller session's current-turn user prompt, and a
+//! few of them may quote what the human answered on Discord instead (`Away`).
 //! The engine checks the quote exists there; it never judges what it means.
 
-use crate::error::{Reason, Result, refuse};
+use crate::discord;
+use crate::error::{Error, Reason, Result, refuse};
 use crate::model::{Attest, Evidence, Ms, State, Strength, now_ms};
-use crate::ops::DutySpec;
+use crate::ops::{DutySpec, ShownHold};
+use crate::pager::Pager;
 use crate::store::{ComposerRecord, EventKind, GLOBAL_MARKERS, SessionEvent, Store};
 use sha2::{Digest, Sha256};
 
@@ -178,6 +181,10 @@ fn whole_prompt(quote: &str, text: &str, e: &SessionEvent) -> bool {
 /// are refused: a fragment can back a directive the agent names itself, but it
 /// cannot stand as what the human said.
 pub fn quoted_prompt(store: &Store, ev: &Evidence) -> Result<String> {
+    if ev.mail().is_some() {
+        // `Away::Answer` took only the whole of a mail.
+        return Ok(ev.quote.clone());
+    }
     let events = store.session(&ev.session_id).events()?;
     let prompt = events.iter().find(|e| e.seq == ev.prompt_seq);
     if let Some(e) = prompt
@@ -320,6 +327,92 @@ pub fn current_turn_evidence(
     })
 }
 
+/// What the human said on Discord that may back a directive when nothing in the
+/// session's current turn does, because they are away from the terminal.
+pub enum Away {
+    /// What they wrote or chose: a stop must not wait for a card.
+    Stop,
+    /// The same, quoted in full.
+    Answer,
+    /// Only their yes to a card that shows this command and this hold letter for
+    /// letter, because lifting the wrong hold starts work again.
+    Card {
+        command: String,
+        hold: Option<ShownHold>,
+    },
+}
+
+/// Words found on Discord.
+struct Found {
+    mail: u64,
+    at: Ms,
+    text: String,
+}
+
+impl Away {
+    /// The newest mail that says `quote`.
+    fn find(&self, answers: Vec<discord::Answer>, quote: &str) -> Option<Found> {
+        let one_line = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+        if let Self::Card { command, hold } = self {
+            let hold = hold.as_ref()?;
+            let is_this = |answer: &discord::Answer| {
+                answer
+                    .approval()
+                    .is_some_and(|card| card.command == *command && card.target == hold.label)
+            };
+            let answer = answers
+                .into_iter()
+                .take_while(|answer| !answer.has_words() && answer.at >= hold.since)
+                .find(is_this)?;
+            let is_yes = answer.approval().is_some_and(|card| card.is_yes);
+            return (is_yes && quote == one_line(command)).then(|| Found {
+                mail: answer.mail,
+                at: answer.at,
+                text: command.clone(),
+            });
+        }
+        let is_whole = matches!(self, Self::Answer) || quote.chars().count() < MIN_FRAGMENT_SCALARS;
+        answers.iter().find_map(|answer| {
+            let text = answer.texts().find(|text| {
+                let text = one_line(text);
+                text == quote || !is_whole && text.contains(quote)
+            })?;
+            Some(Found {
+                mail: answer.mail,
+                at: answer.at,
+                text: text.to_owned(),
+            })
+        })
+    }
+
+    /// What to do after a refusal, for a human who is on Discord.
+    fn advice(&self) -> String {
+        match self {
+            Self::Stop => {
+                "nor did the human write it to this session on Discord in the last day".into()
+            }
+            Self::Answer => "nor is it the whole of what the human wrote to this session on \
+                             Discord in the last day"
+                .into(),
+            Self::Card { hold: None, .. } => "and your team has no hold there to lift".into(),
+            Self::Card {
+                command,
+                hold: Some(hold),
+            } => {
+                let word = |text: &str| format!("'{}'", text.replace('\'', "'\\''"));
+                format!(
+                    "on Discord the human lifts it with a card: echo {command} | meolli approve \
+                     user@discord --target {} --note '<what starts again, in their language>'. \
+                     After their yes, run {command} --evidence {}. A yes ends with the next thing \
+                     they write to this session",
+                    word(&hold.label),
+                    word(command),
+                )
+            }
+        }
+    }
+}
+
 /// The human's words behind a root directive. They are checked twice: once to
 /// fail fast, and again under the lock the directive commits with, so a Stop,
 /// a later prompt that ends their turn or a missed prompt recorded meanwhile
@@ -330,6 +423,8 @@ pub struct Directive<'a> {
     quote: &'a str,
     strength: Strength,
     first: Evidence,
+    /// Whether the human's next prompt withdraws words from Discord.
+    can_lapse: bool,
 }
 
 impl<'a> Directive<'a> {
@@ -351,11 +446,91 @@ impl<'a> Directive<'a> {
             quote,
             strength,
             first,
+            can_lapse: false,
+        })
+    }
+
+    /// The same, and where the current turn holds no such words, what the human
+    /// said on Discord as far as `away` lets it count. None is the terminal only.
+    pub fn read_away(
+        store: &'a Store,
+        pager: &dyn Pager,
+        session_id: &'a str,
+        quote: &'a str,
+        explicit: bool,
+        away: Option<&Away>,
+    ) -> Result<Self> {
+        let (refusal, away) = match (Self::read(store, session_id, quote, explicit), away) {
+            (Err(refusal), Some(away)) if refusal.reason == Reason::NoUserEvidence => {
+                (refusal, away)
+            }
+            (read, _) => return read,
+        };
+        let and = |more: &str| {
+            let message = format!("{}; {more}", refusal.message);
+            Err(Error::new(Reason::NoUserEvidence, message))
+        };
+        let answers = match discord::answers(pager, session_id) {
+            Ok(Some(answers)) => answers,
+            Ok(None) => return Err(refusal),
+            Err(error) => {
+                return and(&format!("Discord could not be read ({})", error.message));
+            }
+        };
+        let line = quote.split_whitespace().collect::<Vec<_>>().join(" ");
+        let found = (!line.is_empty())
+            .then(|| away.find(answers, &line))
+            .flatten();
+        let Some(Found { mail, at, text }) = found else {
+            return and(&away.advice());
+        };
+        // A stop outlives a later prompt: losing one is worse than keeping one.
+        let can_lapse = !matches!(away, Away::Stop);
+        if can_lapse && has_prompt_after(store, session_id, at)? {
+            let earlier = "what they said on Discord came before their last prompt here";
+            return match away {
+                Away::Card { .. } => and(&format!("{earlier}; {}", away.advice())),
+                _ => and(earlier),
+            };
+        }
+        let strength = if explicit {
+            Strength::Explicit
+        } else {
+            Strength::Inferred
+        };
+        Ok(Self {
+            store,
+            session_id,
+            quote,
+            strength,
+            first: Evidence {
+                session_id: session_id.into(),
+                prompt_seq: Evidence::by_mail(mail),
+                sha256: sha256_hex(&normalize(&text)),
+                attest: Attest::HookFiltered,
+                quote: match away {
+                    Away::Answer => normalize(&text),
+                    _ => line,
+                },
+                at,
+                strength,
+            },
+            can_lapse,
         })
     }
 
     /// The evidence to record, checked again against the locked `st`.
     pub fn confirm(&self, st: &State) -> Result<Evidence> {
+        if self.first.mail().is_some() {
+            if self.can_lapse && has_prompt_after(self.store, self.session_id, self.first.at)? {
+                return refuse(
+                    Reason::NoUserEvidence,
+                    "the human wrote at the terminal while this waited; act on that",
+                );
+            }
+            crate::ops::require_root_evidence(st, &self.first)?;
+            return Ok(self.first.clone());
+        }
         let evidence = current_words(self.store, self.session_id, self.quote, self.strength)?;
         if evidence.sha256 != self.first.sha256 || evidence.prompt_seq != self.first.prompt_seq {
             return refuse(
@@ -368,6 +543,22 @@ impl<'a> Directive<'a> {
         crate::ops::require_root_evidence(st, &evidence)?;
         Ok(evidence)
     }
+}
+
+/// Whether the hook lost a prompt after `at`, in this session or in one it could
+/// not name.
+fn has_unrecorded_after(store: &Store, session_id: &str, at: Ms) -> Result<bool> {
+    Ok(store.session(session_id).unrecorded_after(at)?
+        || store.session(GLOBAL_MARKERS).unrecorded_after(at)?)
+}
+
+/// Whether the human wrote at the terminal after `at`, as far as the logs know.
+/// The mod's record also names words that the hook took for a notice.
+fn has_prompt_after(store: &Store, session_id: &str, at: Ms) -> Result<bool> {
+    let log = store.session(session_id);
+    Ok(log.events()?.iter().any(|e| is_users(e) && e.at > at)
+        || log.composers()?.iter().any(|record| record.at > at)
+        || has_unrecorded_after(store, session_id, at)?)
 }
 
 fn current_words(
@@ -387,11 +578,7 @@ fn current_words(
     // A prompt the hook could not record (in this session, or in a hook that
     // could not even tell which session it was) may have arrived after the
     // quoted one; then the quoted prompt is not the current turn.
-    if log.unrecorded_after(evidence.at)?
-        || store
-            .session(GLOBAL_MARKERS)
-            .unrecorded_after(evidence.at)?
-    {
+    if has_unrecorded_after(store, session_id, evidence.at)? {
         return refuse(
             Reason::NoUserEvidence,
             "a later prompt could not be recorded; restate the instruction",

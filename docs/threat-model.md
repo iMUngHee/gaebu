@@ -112,6 +112,55 @@ even if another Stop hook keeps the host turn going. These are conservative
 failures. A peer delivery that does not trigger UserPromptSubmit may not close
 the evidence window; that residual risk is accepted for cooperative processes.
 
+## Words from Discord
+
+When the current turn holds no words that fit, `hold`, `release` and `answer`,
+and the Schedule's own `hold` and `release`, look at what the human answered on
+Discord. meolli brings those answers as mail of pager's `discord` peer, and
+`pager export` lists them without marking anything as read. A mail counts when
+all of this is true:
+
+- pager stored it as the human's, from `discord`, for the caller's own session.
+- meolli's second line says that the user wrote it or pressed it. A person's
+  own lines are quoted with `> `, so nobody can type that line, and other
+  people's mail does not have it.
+- It is less than a day old, counted for a button from when it was pressed.
+
+What it may back depends on what a mistake would cost:
+
+- A stop takes a quote of a message, or of the `choice` or `text` that a pressed
+  button carries, by the rule for a prompt. A later prompt does not withdraw it.
+- An answer takes the whole of such a text, until the human's next prompt at the
+  terminal.
+- A release takes only a yes to a card that shows this release and the id, name
+  and release condition of this hold, letter for letter, such as the card of
+  `meolli approve`. A later no to that card ends the yes, and so does the next
+  thing the human writes in this session's terminal or in a Discord mail that
+  reaches it: a message, one to another session in its room, or the `text` of
+  another card. A choice on another card does not.
+
+Every other root directive stays at the terminal. A mail is used like a prompt:
+it never undoes a later directive, and one that released a target does not
+release it again. The team record of an answer, or of the hold or release of a
+duty or bu, names the mail.
+
+Not covered:
+
+- Whoever controls the human's Discord account, or a process here that can write
+  to pager or run meolli, can give these words. The forgery section below applies.
+- A button carries what the card holds: the label an agent wrote, or a field that
+  another person allowed on Discord filled in. The press says that the human sent
+  it, not that they typed it. An agent that needs their own words asks for a
+  message.
+- A prompt that the hook takes for a notice, such as the human's own words around
+  a pasted poke. It ends a yes or an answer only where the mod's composer record
+  shows that they typed it, because the poke that brings the yes looks the same.
+- An answer or a stop that a later message on Discord takes back, because people
+  answer several questions in a row there. The agent must read waiting mail
+  before it acts.
+- A message counts from when it arrived. One that was late may seem to answer a
+  question raised after it was written.
+
 ## Deliberate local forgery is outside the model
 
 Project Schedules have the same cooperative-process boundary. The registered
@@ -231,10 +280,11 @@ sending and bookkeeping can deliver it twice but never drops it silently.
 ## Holds, sources and strength
 
 A hold, like every root directive, rests on a quote of the caller session's
-current user prompt. Any session bound in the target's team may set or lift a
-hold on any duty or bu of that team: the model has one human, and where they
-spoke does not change who they are. A peer that can forge prompts can forge a
-hold too (see the forgery section above).
+current user prompt, or of the human's [words from Discord](#words-from-discord).
+Any session bound in the target's team may set or lift a hold on any duty or bu
+of that team: the model has one human, and where they spoke does not change who
+they are. A peer that can forge prompts can forge a hold too (see the forgery
+section above).
 
 A hold on a duty does not follow its brief: a superior that cancels a held duty
 and issues the same brief again starts an unheld duty. Only the rules ask

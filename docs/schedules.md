@@ -271,9 +271,10 @@ gaebu duty show d-12
 gaebu --json duty show d-12
 ```
 
-Schedule holds follow the same current-prompt evidence boundary as duty and unit
-holds. Neither an agent question nor review feedback lifts one. Linked duty
-acceptance, progress and new or renewed leases recheck Schedule's token and
+Schedule holds follow the same evidence boundary as duty and unit holds, also for
+the human's words from Discord. If only the team's record of a release cannot be
+written, the answer carries `record_error`. Neither an agent question nor review
+feedback lifts one. Linked duty acceptance, progress and new or renewed leases recheck Schedule's token and
 stops as well as runtime grants and holds. Declining, recording, escalation,
 cancellation and lease release remain available for cleanup. An independent
 accepted duty can still cover its own unheld resource use.

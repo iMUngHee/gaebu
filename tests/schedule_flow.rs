@@ -1,7 +1,8 @@
 mod common;
 
 use gaebu::{
-    Reason, Result, authz, evidence,
+    Reason, Result, authz,
+    evidence::{self, Directive},
     identity::{Caller, Source as CallerSource},
     model::*,
     ops::{self, SeedSpec},
@@ -16,6 +17,12 @@ use std::{
 };
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
+
+/// The words the human just said in the caller's session.
+fn said<'a>(store: &'a Store, caller: &'a Caller, words: &'a str) -> Directive<'a> {
+    Directive::read(store, &caller.session_id, words, false).unwrap()
+}
+
 struct Fixture {
     _cleanup: common::RemoveOnDrop,
     store: Store,
@@ -526,7 +533,14 @@ fn manager_appointment_preserves_held_work_and_rejects_new_work() {
     .unwrap();
     let words = "hold this work until review";
     f.says(words);
-    schedule::hold_item(&f.store, &f.root, &item, "review", words, false).unwrap();
+    schedule::hold_item(
+        &f.store,
+        &f.root,
+        &item,
+        "review",
+        &said(&f.store, &f.root, words),
+    )
+    .unwrap();
     let held = fs::read(&f.path).unwrap();
     let before = f.store.read_current().unwrap();
     let result = f
@@ -648,7 +662,14 @@ fn hold_blocks_scheduled_execution_but_allows_independent_lease_and_cleanup() {
             None,
         )
         .unwrap();
-    schedule::hold_item(&f.store, &f.root, &item, "I review it", prompt, false).unwrap();
+    schedule::hold_item(
+        &f.store,
+        &f.root,
+        &item,
+        "I review it",
+        &said(&f.store, &f.root, prompt),
+    )
+    .unwrap();
     assert_eq!(
         schedule::transaction(&f.store, &f.worker, |st, actor| ops::duty_progress(
             st,

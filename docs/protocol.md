@@ -152,8 +152,11 @@ open escalation (and reroutes it if its recipient left); a different question
 replaces it. When the human replies to a question in their queue, record it in
 that same turn with `gaebu answer <id> --evidence "<words>"`, quoting their
 whole prompt. Once the turn has ended, ask again instead of writing the answer
-for them. Withdraw a question that is resolved some other way: later progress
-does not clear it. A blocked status is not a question; escalate when you need a decision.
+for them. A reply on Discord to the session that asked counts for a day, or until
+the human's next prompt in its terminal: quote the whole message or the choice
+they pressed. Withdraw a question that is resolved some other way: later
+progress does not clear it. A blocked status is not a question; escalate when
+you need a decision.
 DeepSeek's worker instructions use the same reuse, replace and clear rules for
 a ticket owner's structured question [13].
 
@@ -179,6 +182,13 @@ applies to every root directive). A hold stays until the user lifts it with
 `gaebu release`: questions, new clues, a peer's message, CI results and review
 bots do not lift it, and neither does a commander. While held, an assignee may
 still decline, escalate, record and release leases.
+
+The human may be away from the terminal. What they wrote on Discord to the
+session that runs `gaebu hold` stops work like a prompt, for a day. To lift a
+hold there, run `gaebu release` once: its refusal prints the `meolli approve`
+card to send, which shows what starts again, and the command to run after their
+yes. Run it at once: the yes ends with the next thing they write. If the host
+does not let the command run, leave it and ask at the terminal.
 
 DeepSeek's scope instructions preserve an explicit human stop, its source and its
 release condition across follow-ups, workers and restarts, and state that

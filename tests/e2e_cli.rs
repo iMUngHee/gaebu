@@ -3,11 +3,15 @@
 //! the commander delegates. GAEBU_HOME is process-global, so these tests run
 //! one at a time.
 
+mod mail;
+
 use gaebu::error::Result;
-use gaebu::evidence;
+use gaebu::evidence::{self, Away, Directive};
 use gaebu::model::{BindingState, DutyStatus, Tool};
 use gaebu::pager::{HostStatus, Pager, WhoAmI};
 use gaebu::store::{EventKind, Store};
+use mail::{WROTE, pressed, wrote};
+use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -33,6 +37,8 @@ struct FakePager {
     /// Per `send`: whether the stored state already held a pending seat with
     /// the target as its alias.
     pending_at_send: RefCell<Vec<bool>>,
+    /// What `pager export` prints; `None` makes the read fail.
+    mail: RefCell<Option<String>>,
 }
 
 impl FakePager {
@@ -50,10 +56,30 @@ impl FakePager {
             roster: RefCell::new(Some(gaebu::pager::Hosts::all(HostStatus::Live))),
             refuse: Cell::new(false),
             pending_at_send: RefCell::new(Vec::new()),
+            mail: RefCell::new(Some(String::new())),
         }
     }
     fn as_session(&self, s: &str) {
         *self.current.borrow_mut() = s.to_string();
+    }
+    /// Stores a mail that meolli wrote for `session` and returns its number.
+    fn discord_brings(&self, session: &str, body: &str) -> u64 {
+        self.deliver(json!({"origin":"human","src_peer":"discord",
+            "recipient_session":session,"body":body}))
+    }
+    fn deliver(&self, mut row: Value) -> u64 {
+        // Two mails, or a mail and a prompt, never share a millisecond.
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        let mut mail = self.mail.borrow_mut();
+        let mail = mail.as_mut().unwrap();
+        let id = mail.lines().count() as u64 + 1;
+        row["id"] = json!(id);
+        if row.get("created_at").is_none() {
+            row["created_at"] = json!(mail::utc_now());
+        }
+        mail.push_str(&format!("{row}\n"));
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        id
     }
 }
 
@@ -74,6 +100,11 @@ impl Pager for FakePager {
         self.roster_reads.set(self.roster_reads.get() + 1);
         self.roster.borrow().clone().ok_or_else(|| {
             gaebu::error::Error::new(gaebu::Reason::PagerUnavailable, "roster unavailable")
+        })
+    }
+    fn export(&self) -> Result<String> {
+        self.mail.borrow().clone().ok_or_else(|| {
+            gaebu::error::Error::new(gaebu::Reason::PagerUnavailable, "pager timeout")
         })
     }
     fn send(&self, message: &gaebu::pager::Message<'_>) -> Result<()> {
@@ -2337,4 +2368,327 @@ fn assign_without_an_alias_is_a_usage_error() {
         "nawi는 그 속관으로 둔다",
     ];
     assert_eq!(gaebu(&pager, &assign), 2);
+}
+
+#[test]
+fn the_owner_stops_work_from_discord() {
+    let (_g, _dir, store) = setup();
+    let pager = FakePager::new(&[("s-gapu", "gapu"), ("s-nawi", "nawi")]);
+    let duty = team_with_duty(&store, &pager);
+    pager.as_session("s-gapu");
+    let words = "d-1 잠깐 멈춰";
+    let hold = || {
+        gaebu(
+            &pager,
+            &["hold", &duty, "--until", "대협 확인", "--evidence", words],
+        )
+    };
+    let held = || store.read().unwrap().duties[&duty].hold.clone();
+
+    // Neither other people, other sessions, other peers nor copies count.
+    let mail = wrote(words);
+    pager.discord_brings("s-nawi", &mail);
+    pager.discord_brings(
+        "s-gapu",
+        &mail.replace(WROTE, "> meolli user: your user wrote this."),
+    );
+    pager.discord_brings(
+        "s-gapu",
+        &mail.replace("meolli message", "meolli copy: nawi answers"),
+    );
+    pager.deliver(
+        json!({"origin":"agent","src_peer":"discord","recipient_session":"s-gapu","body":mail}),
+    );
+    pager.deliver(
+        json!({"origin":"human","src_peer":null,"recipient_session":"s-gapu","body":mail}),
+    );
+    pager.deliver(
+        json!({"origin":"human","src_peer":"discord","recipient_session":"s-gapu",
+        "body":mail,"created_at":"2026-01-01T00:00:00Z"}),
+    );
+    assert_eq!(hold(), 1);
+    assert!(held().is_none());
+
+    // The owner's own mail does, also behind other mail and an earlier prompt.
+    user_says(&store, "s-gapu", "로고도 바꿔 줘");
+    let id = pager.discord_brings("s-gapu", &mail);
+    pager.discord_brings("s-gapu", &wrote("고마워"));
+    user_says(&store, "s-gapu", "로고는 어떻게 됐어?");
+    assert_eq!(hold(), 0);
+    let hold_made = held().unwrap();
+    assert_eq!(hold_made.evidence.mail(), Some(id));
+    assert_eq!(hold_made.evidence.quote, words);
+    let records = store.read().unwrap().records;
+    let record = &records.last().unwrap().text;
+    assert!(record.contains(&format!("Discord mail #{id}")), "{record}");
+    assert_eq!(hold(), 0, "a retry changes nothing");
+
+    // Once the hold is lifted, the same mail does not set it again.
+    user_says(&store, "s-gapu", "이제 다시 진행해도 좋아");
+    assert_eq!(
+        gaebu(
+            &pager,
+            &["release", &duty, "--evidence", "이제 다시 진행해도 좋아"]
+        ),
+        0
+    );
+    assert_eq!(hold(), 1);
+    assert!(held().is_none());
+}
+
+#[test]
+fn only_a_yes_to_a_card_that_shows_the_hold_lifts_it() {
+    let (_g, _dir, store) = setup();
+    let pager = FakePager::new(&[("s-gapu", "gapu"), ("s-nawi", "nawi")]);
+    let duty = team_with_duty(&store, &pager);
+    pager.as_session("s-gapu");
+    let hold = |until: &str| {
+        let words = format!("잠깐 멈춰, {until}");
+        user_says(&store, "s-gapu", &words);
+        let args = ["hold", &duty, "--until", until, "--evidence", &words];
+        assert_eq!(gaebu(&pager, &args), 0);
+    };
+    let command = format!("gaebu release {duty}");
+    let release = |quote: &str| gaebu(&pager, &["release", &duty, "--evidence", quote]);
+    let held = || store.read().unwrap().duties[&duty].hold.is_some();
+    let card =
+        |command: &str, target: &str| json!({"command":command,"target":target,"folder":"/x"});
+    hold("대협 확인");
+    let st = store.read().unwrap();
+    let target = gaebu::ops::shown_hold(&st, "s-gapu", &duty).unwrap().label;
+    assert!(gaebu::ops::shown_hold(&st, "s-elsewhere", &duty).is_none());
+    assert!(
+        target.contains(&duty) && target.contains("대협 확인"),
+        "{target}"
+    );
+
+    // Typed words do not lift a hold, nor does a card that shows something else.
+    pager.discord_brings("s-gapu", &wrote(&command));
+    pager.discord_brings(
+        "s-gapu",
+        &pressed("approve", card(&command, "nothing much")),
+    );
+    pager.discord_brings(
+        "s-gapu",
+        &pressed("approve", card("gaebu release d-99", &target)),
+    );
+    pager.discord_brings("s-nawi", &pressed("approve", card(&command, &target)));
+    pager.discord_brings("s-gapu", &pressed("other", card(&command, &target)));
+    pager.discord_brings("s-gapu", &pressed("approve", card(&command, &target)));
+    pager.discord_brings("s-gapu", &pressed("decline", card(&command, &target)));
+    assert_eq!(release(&command), 1);
+    assert!(held());
+
+    let approve = || {
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        pager.discord_brings("s-gapu", &pressed("approve", card(&command, &target)));
+    };
+    let away = Away::Card {
+        command: command.clone(),
+        hold: gaebu::ops::shown_hold(&st, "s-gapu", &duty),
+    };
+    let read = || {
+        Directive::read_away(&store, &pager, "s-gapu", &command, false, Some(&away))
+            .map_err(|refusal| refusal.message)
+    };
+
+    // What the human says after the yes may take it back, wherever they say it,
+    // and then the refusal tells how to ask again.
+    let not_yet = "아직 풀지 마";
+    let message = |kind: &str| wrote(not_yet).replace("meolli message", kind);
+    let later: [&dyn Fn() -> String; 4] = [
+        &|| message("meolli message"),
+        &|| message("meolli copy: nawi answers"),
+        &|| message("meolli text"),
+        &|| pressed("send", json!({ "text": not_yet })),
+    ];
+    for later in later {
+        approve();
+        assert!(read().is_ok());
+        pager.discord_brings("s-gapu", &later());
+        let refusal = read().err().unwrap();
+        assert!(refusal.contains("meolli approve"), "{refusal}");
+    }
+    // Around a pasted notice only the mod knows that the human typed.
+    approve();
+    std::thread::sleep(std::time::Duration::from_millis(3));
+    let record = gaebu::store::ComposerRecord {
+        at: gaebu::model::now_ms(),
+        sha256: evidence::sha256_hex(not_yet),
+    };
+    store.session("s-gapu").append_composer(&record).unwrap();
+    assert!(read().is_err());
+
+    approve();
+    let waiting = read().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(3));
+    user_says(&store, "s-gapu", not_yet);
+    assert!(waiting.confirm(&store.read().unwrap()).is_err());
+    let refusal = read().err().unwrap();
+    assert!(refusal.contains("meolli approve"), "{refusal}");
+    assert_eq!(release(&command), 1);
+    assert!(held());
+
+    approve();
+    pager.discord_brings("s-gapu", &pressed("choose", json!({"choice":"파란색"})));
+    assert_eq!(
+        release("이제 진행해도 좋아"),
+        1,
+        "the quote is the command they saw"
+    );
+    assert_eq!(release(&command), 0);
+    assert!(!held());
+
+    // The press is used up, also for a later hold with the same condition, and
+    // a press that arrives late is as old as the press.
+    let late = pressed("approve", card(&command, &target));
+    std::thread::sleep(std::time::Duration::from_millis(3));
+    hold("대협 확인");
+    pager.discord_brings("s-gapu", &late);
+    assert_eq!(release(&command), 1);
+    assert!(held());
+}
+
+#[test]
+fn the_owner_answers_a_question_from_discord() {
+    let (_guard, _home, store) = setup();
+    let pager = FakePager::new(&[("s-gapu", "gapu"), ("s-nawi", "nawi")]);
+    team_with_duty(&store, &pager);
+    pager.as_session("s-gapu");
+    pager.discord_brings("s-gapu", &wrote("응"));
+    let typed = || wrote("내일 오전에\n배포해도 되는지 보자");
+    let chosen = || pressed("choose", json!({"choice":"내일 배포","item":3}));
+    let said: [(&dyn Fn() -> String, _, _); 2] = [
+        (
+            &typed,
+            "내일 오전에\n배포해도 되는지 보자",
+            "내일 오전에 배포해도",
+        ),
+        (&chosen, "내일 배포", "내일"),
+    ];
+    for (said, whole, part) in said {
+        let question = format!("오늘 배포할까요? {whole}");
+        assert_eq!(gaebu(&pager, &["escalate", &question]), 0);
+        let st = store.read().unwrap();
+        let open = |e: &&gaebu::model::Escalation| e.question == question;
+        let e = st.escalations.values().find(open).unwrap().id.clone();
+        let answer = |words: &str| gaebu(&pager, &["answer", &e, "--evidence", words]);
+        assert_eq!(answer("응"), 1, "said before the question");
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        pager.discord_brings("s-gapu", &said());
+        assert_eq!(answer(part), 1, "a part can say the opposite");
+        assert_eq!(answer(whole), 0);
+        let st = store.read().unwrap();
+        assert_eq!(st.escalations[&e].answer.as_deref(), Some(whole));
+        let record = &st.records.last().unwrap().text;
+        assert!(record.contains("Discord mail #"), "{record}");
+    }
+    assert_eq!(gaebu(&pager, &["escalate", "어느 쪽으로 할까요?"]), 0);
+    let st = store.read().unwrap();
+    let e = st
+        .escalations
+        .values()
+        .find(|e| e.answer.is_none())
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(3));
+    pager.discord_brings("s-gapu", &wrote("왼쪽"));
+    user_says(&store, "s-gapu", "아니다, 오른쪽");
+    assert_eq!(gaebu(&pager, &["answer", &e.id, "--evidence", "왼쪽"]), 1);
+}
+
+#[test]
+fn discord_holds_and_lifts_units_and_schedule_items_too() {
+    let (_g, dir, store) = setup();
+    let pager = FakePager::new(&[("s-gapu", "gapu"), ("s-nawi", "nawi")]);
+    let duty = team_with_duty(&store, &pager);
+    pager.as_session("s-gapu");
+    let file = dir.0.with_extension("project");
+    std::fs::create_dir_all(&file).unwrap();
+    let _cleanup = tempdir::Dir(file.clone());
+    let file = file.join("schedule.md");
+    assert_eq!(
+        gaebu(&pager, &["schedule", "init", file.to_str().unwrap()]),
+        0
+    );
+    // A title may hold marks that a card refuses.
+    let add = [
+        "schedule",
+        "add",
+        "--title",
+        "⚠️ `새` 화면",
+        "--scope",
+        "src/**",
+    ];
+    assert_eq!(gaebu(&pager, &add), 0);
+    let (unit, name) = {
+        let st = store.read().unwrap();
+        let unit = &st.bus[&st.duties[&duty].bu];
+        (unit.id.clone(), unit.name.clone())
+    };
+    let words = "잠깐 멈춰, 내가 볼 때까지";
+    for (kind, id, target) in [
+        (&[][..], &*unit, format!("{unit} · {name} · 확인")),
+        (
+            &["schedule"][..],
+            "w-1",
+            "w-1 · ⚠ 새 화면 · 확인".to_owned(),
+        ),
+    ] {
+        let run = |args: &[&str]| gaebu(&pager, &[kind, args].concat());
+        let hold = || run(&["hold", id, "--until", "확인", "--evidence", words]);
+        let command = [&["gaebu"], kind, &["release", id]].concat().join(" ");
+        let release = || run(&["release", id, "--evidence", &command]);
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        pager.discord_brings("s-gapu", &wrote(words));
+        assert_eq!(hold(), 0);
+        assert_eq!(release(), 1);
+        let card = json!({"command":command,"target":target});
+        pager.discord_brings("s-gapu", &pressed("approve", card));
+        assert_eq!(release(), 0, "{target}");
+        assert_eq!(hold(), 1, "older than the release");
+        assert_eq!(release(), 1, "nothing is held");
+    }
+    // A Schedule that cannot be read is not one without a hold.
+    let caller = gaebu::identity::from_pager(&pager).unwrap();
+    let shown = || gaebu::schedule::shown_item_hold(&store, &caller, "w-1");
+    assert!(shown().unwrap().is_none());
+    std::fs::write(&file, "<<<<<<< ours").unwrap();
+    assert!(shown().is_err());
+}
+
+#[test]
+fn discord_backs_nothing_else_and_its_absence_changes_nothing() {
+    let (_g, _dir, store) = setup();
+    let pager = FakePager::new(&[("s-gapu", "gapu"), ("s-nawi", "nawi"), ("s-new", "new")]);
+    let duty = team_with_duty(&store, &pager);
+    // Handing out or taking back a team stays with the terminal.
+    pager.as_session("s-new");
+    pager.discord_brings("s-new", &wrote("너한테 가절월 줄게"));
+    assert_eq!(
+        gaebu(
+            &pager,
+            &["appoint", "new", "--evidence", "너한테 가절월 줄게"]
+        ),
+        1
+    );
+    pager.as_session("s-gapu");
+    pager.discord_brings("s-gapu", &wrote("nawi는 이제 그만 내보내"));
+    assert_eq!(
+        gaebu(
+            &pager,
+            &["dismiss", "nawi", "--evidence", "nawi는 이제 그만 내보내"]
+        ),
+        1
+    );
+    // A pager that cannot be read refuses, and does not disturb the terminal.
+    *pager.mail.borrow_mut() = None;
+    let hold = |words: &str| {
+        gaebu(
+            &pager,
+            &["hold", &duty, "--until", "확인", "--evidence", words],
+        )
+    };
+    assert_eq!(hold("모두 다 멈춰 줘"), 1);
+    user_says(&store, "s-gapu", "모두 다 멈춰 줘");
+    assert_eq!(hold("모두 다 멈춰 줘"), 0);
 }

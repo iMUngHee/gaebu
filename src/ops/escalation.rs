@@ -292,7 +292,10 @@ pub fn root_answer(
         now,
         &e.from,
         &[],
-        &format!("escalation {escalation} answered by the human: {}", words),
+        &format!(
+            "escalation {escalation} answered by the human: {words}{}",
+            super::hold::by_mail(ev)
+        ),
         Notify::Record,
     );
     Ok(out("the human's reply recorded", vec![escalation.into()]))

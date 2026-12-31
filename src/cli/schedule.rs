@@ -2,6 +2,7 @@
 
 use super::{mutating_caller, print_json};
 use crate::error::{Error, Reason, Result};
+use crate::evidence::{Away, Directive};
 use crate::pager::Pager;
 use crate::schedule::request::{
     AddItem, Adopt, ArchiveHistory, CancelItem, CompleteItem, DispatchBrief, DispatchItem,
@@ -218,7 +219,7 @@ pub fn run(cmd: ScheduleCmd, json: bool, pager: &dyn Pager) -> Result<()> {
         }
         ScheduleCmd::Change(cmd) => {
             let caller = mutating_caller(pager)?;
-            let op = || change(&store, &caller, cmd);
+            let op = || change(&store, pager, &caller, cmd);
             command::change(&store, pager, op, |result| print_result(json, result))?;
         }
     }
@@ -235,7 +236,12 @@ fn print_result(json: bool, result: &Value) {
     }
 }
 
-fn change(store: &Store, caller: &identity::Caller, cmd: Change) -> Result<Value> {
+fn change(
+    store: &Store,
+    pager: &dyn Pager,
+    caller: &identity::Caller,
+    cmd: Change,
+) -> Result<Value> {
     match cmd {
         Change::Offer { to, withdraw } => schedule::offer(store, caller, &Offer { to, withdraw }),
         Change::Adopt {
@@ -386,12 +392,25 @@ fn change(store: &Store, caller: &identity::Caller, cmd: Change) -> Result<Value
             until,
             evidence,
             explicit,
-        } => schedule::hold_item(store, caller, &item, &until, &evidence, explicit),
+        } => {
+            let away = Some(&Away::Stop);
+            let session = &caller.session_id;
+            let words = Directive::read_away(store, pager, session, &evidence, explicit, away)?;
+            schedule::hold_item(store, caller, &item, &until, &words)
+        }
         Change::Release {
             item,
             evidence,
             explicit,
-        } => schedule::release_item(store, caller, &item, &evidence, explicit),
+        } => {
+            let away = Some(&Away::Card {
+                command: format!("gaebu schedule release {item}"),
+                hold: schedule::shown_item_hold(store, caller, &item)?,
+            });
+            let session = &caller.session_id;
+            let words = Directive::read_away(store, pager, session, &evidence, explicit, away)?;
+            schedule::release_item(store, caller, &item, &words)
+        }
     }
 }
 

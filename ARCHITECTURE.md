@@ -17,7 +17,7 @@ fails on an upward path, a circle or a module missing here.
 | --- | --- | --- |
 | 1 | Values and errors, without I/O | `error`, `model`, `scope`, `titles` |
 | 2 | Rules over a `State` in memory | `authz`, `stage`, `ops` |
-| 3 | Files, processes and their formats | `store`, `archive`, `pager`, `evidence` |
+| 3 | Files, processes and their formats | `store`, `archive`, `pager`, `discord`, `evidence` |
 | 4 | Whole operations: lock, check, commit, deliver | `identity`, `outbox`, `command`, `compact`, `purge`, `schedule`, `stalled` |
 | 5 | What a person or an agent reads | `card`, `board`, `schedule_view` |
 | 6 | Hosts and their formats | `cli`, `mcp`, `hook` |
@@ -40,7 +40,7 @@ change, so they are tested without files. Judgement returns a type, such as
 | `ops` | What a command does to teams, seats, duties, leases, escalations and holds, one module per concept under `src/ops/`. Elsewhere, `schedule` closes duties with their holds and leases when it hands a document over, and `compact` and `purge` remove what has ended. |
 | `authz` | Who may act, what a grant covers and which seat a session or an alias means. |
 | `stage` | Where a duty stands. `schedule::ItemStage` is the same for an item. |
-| `evidence` | Whether quoted words are the human's current ones. `Directive` checks them when read and again under the lock. |
+| `evidence` | Whether quoted words are the human's current ones. `Directive` checks them when read and again under the lock. `Away` says which words from Discord a directive takes. |
 | `command` | The steps around a change: observe who is gone, commit, deliver notices. |
 | `outbox` | Delivery of notices left in the state, at least once. After 10 failed attempts a notice becomes a note in the team record. |
 | `archive` | The segment files both histories use. `compact` decides what leaves the state, `schedule::archive` what leaves a Schedule. |
@@ -55,6 +55,7 @@ change, so they are tested without files. Judgement returns a type, such as
 | Who is calling | `identity`, from the host or pager | `Caller::may_mutate` refuses an identity taken from a flag or the environment. |
 | `state.json` and the Schedule document | `store` and `schedule::read_document`, by schema version | A newer schema is refused and never overwritten. |
 | Other sessions | `pager`, by running its command line | The `Pager` trait, so tests use a fake. Nothing reads pager's files. |
+| The human's answers on Discord | `discord`, from the mail in `pager export` that meolli wrote | `Directive::read_away`, which looks there only when the current turn holds no such words. |
 
 A change to both a Schedule and the state takes the Schedule's lock first and
 `state.lock` second, never the other way round.
@@ -64,7 +65,7 @@ A change to both a Schedule and the state takes the Schedule's lock first and
 | To add | Do this | Example |
 | --- | --- | --- |
 | A member's command | A function in the `src/ops/` module of its concept taking `&mut State` and an `Actor`; then a clap variant calling `member_op`, and an MCP tool if an agent needs it | `lease_renew` |
-| A root directive | A `root_*` function taking `&Evidence`, recorded with `root_done`; a CLI variant calling `root_op`; no MCP tool | `root_rebind` |
+| A root directive | A `root_*` function taking `&Evidence`, recorded with `root_done`; a CLI variant calling `root_op`, or `directed` with `Directive::read_away` when the human may also give it on Discord; no MCP tool | `root_rebind` |
 | A Schedule command | A request type in `src/schedule/request.rs` and a function taking it; the CLI builds the type and MCP decodes it | `retire_attempt` |
 | A field on a card or the board | The view type in `card` or `board`, `docs/model.md`, and the parser in `mod/hooks/contracts.ts` if the panel reads it | `DutyView::hold` |
 | A stored field | `model` with a serde default when older states lack it; a schema bump and a migration in `store` when an older binary would lose it | `Duty::wait` |
@@ -77,6 +78,12 @@ A change to both a Schedule and the state takes the Schedule's lock first and
   evidence from the current turn, as a root directive does, and the quote must
   be the whole prompt: a fragment can say the opposite. A free-text answer to a
   question for the human is refused.
+- **On Discord the human can stop, resume and answer, and nothing else.** A stop
+  takes any words of theirs, because it must not wait. A release starts work, so
+  it takes only their yes to a card that shows the command and the hold, and
+  only until they write something else. Handing out or taking back command
+  stays at the terminal: whoever holds the Discord account could give those
+  words too.
 - **One crate.** The layers are held by a test, not by crates. Splitting would
   add manifests and a public API to maintain for a binary nobody links.
 - **One JSON state under one lock, no daemon.** Commands are short and rare, and
@@ -102,8 +109,6 @@ No layer violation is left. What still departs from the conventions:
   name instead of decoding them into a type.
 - Words that name a member by title are not compared with when the seat got
   that title.
-- A released Schedule item keeps no trace of the release, so words older than
-  it can hold the item again. It fails toward stopping work.
 
 ## Open decisions
 

@@ -2,12 +2,13 @@
 //! is still there, commit, then deliver the notices.
 
 use crate::error::{Error, Result};
+use crate::evidence::Directive;
 use crate::identity::{self, Caller};
 use crate::model::{Actor, Evidence, Ms, State, now_ms};
 use crate::ops::{self, Outcome};
 use crate::pager::Pager;
 use crate::store::{self, Store};
-use crate::{compact, evidence, outbox, schedule};
+use crate::{compact, outbox, schedule};
 
 /// Observe vacancies first, so a gone session's seat and leases are freed, and
 /// refuse the change when they could not be observed. `report` runs before the
@@ -38,19 +39,17 @@ pub fn member(
     change(store, pager, op, report)
 }
 
-/// A root directive: `quote` must come from the session's current turn. The
-/// caller may hold no seat yet, so bindings are not observed first.
+/// A root directive, which acts on the human's `words`. The caller may hold no
+/// seat yet, so bindings are not observed first.
 pub fn root(
     store: &Store,
     pager: &dyn Pager,
     caller: &Caller,
-    quote: &str,
-    explicit: bool,
+    words: &Directive<'_>,
     op: impl FnOnce(&mut State, Ms, &Evidence) -> Result<Outcome>,
     report: impl FnOnce(&Outcome),
 ) -> Result<Outcome> {
     let now = now_ms();
-    let words = evidence::Directive::read(store, &caller.session_id, quote, explicit)?;
     let done = store.transact(store::CLI_DEADLINE, |st| {
         let ev = words.confirm(st)?;
         let mut done = op(st, now, &ev)?;

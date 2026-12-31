@@ -1,8 +1,9 @@
 use super::operations::ensure_ready;
 use super::request::{DispatchItem, Reconcile};
-use super::runtime::{authorize_master, lock_document, operate, runtime_duty};
+use super::runtime::{authorize_master, lock_document, operate, runtime_duty, transaction};
 use super::*;
 use crate::{
+    evidence::Directive,
     identity::{self, Caller},
     ops,
     store::{CLI_DEADLINE, Store},
@@ -190,14 +191,18 @@ pub fn hold_item(
     caller: &Caller,
     item: &str,
     until: &str,
-    quote: &str,
-    explicit: bool,
+    words: &Directive<'_>,
 ) -> Result<Value> {
     let until = until.split_whitespace().collect::<Vec<_>>().join(" ");
     if until.is_empty() || until.chars().count() > 120 || until.chars().any(char::is_control) {
         return Err(invalid("until must be 1-120 characters on one line"));
     }
-    directed(store, caller, item, quote, explicit, |item, evidence| {
+    operate(store, caller, None, true, |st, _, _, document| {
+        let evidence = words.confirm(st)?;
+        let index = item_index(&document.schedule, item)?;
+        let key = item_key(&document.schedule, item);
+        ops::refuse_overruled(st, &evidence, "release", &key, item)?;
+        let item = &mut document.schedule.items[index];
         if item.hold.is_some() {
             return Err(conflict("item already held; release it first"));
         }
@@ -206,43 +211,63 @@ pub fn hold_item(
             until,
             at: now_ms(),
         });
-        Ok(())
+        Ok(json!({"item":item}))
     })
 }
 
-/// Root directive: lift the hold on an item.
+/// The hold on an item, for a card.
+pub fn shown_item_hold(
+    store: &Store,
+    caller: &Caller,
+    item: &str,
+) -> Result<Option<ops::ShownHold>> {
+    let st = store.read_current()?;
+    let actor = identity::actor(&st, caller)?;
+    let Some(registration) = st.schedules.get(&st.members[&actor.member].team) else {
+        return Err(Error::new(
+            Reason::NotFound,
+            "team has no registered schedule",
+        ));
+    };
+    let schedule = read_document(Path::new(&registration.path))?.schedule;
+    let item = &schedule.items[item_index(&schedule, item)?];
+    let show = |hold| ops::show_hold(&item.id, &item.title, hold);
+    Ok(item.hold.as_ref().map(show))
+}
+
+/// Root directive: lift the hold on an item. The team's state keeps the release,
+/// so older words cannot hold the item again.
 pub fn release_item(
     store: &Store,
     caller: &Caller,
     item: &str,
-    quote: &str,
-    explicit: bool,
+    words: &Directive<'_>,
 ) -> Result<Value> {
-    directed(store, caller, item, quote, explicit, |item, evidence| {
+    let (mut value, evidence, key) = operate(store, caller, None, true, |st, _, _, document| {
+        let evidence = words.confirm(st)?;
+        let index = item_index(&document.schedule, item)?;
+        let key = ops::root_key(&evidence, "release", &item_key(&document.schedule, item));
+        let item = &mut document.schedule.items[index];
         let Some(hold) = &item.hold else {
             return Err(Error::new(Reason::NotFound, "no hold on this item"));
         };
         ops::may_release(hold, &evidence)?;
         item.hold = None;
+        Ok((json!({"item":item}), evidence, key))
+    })?;
+    let recorded = transaction(store, caller, |st, actor| {
+        let team = st.members[&actor.member].team.clone();
+        ops::root_done(st, now_ms(), &evidence, key, &team);
         Ok(())
-    })
+    });
+    // The hold is already lifted, and a second try would find none.
+    if let Err(error) = recorded {
+        value["record_error"] = json!(format!("{item} released: {}", error.message));
+    }
+    Ok(value)
 }
 
-fn directed(
-    store: &Store,
-    caller: &Caller,
-    id: &str,
-    quote: &str,
-    explicit: bool,
-    change: impl FnOnce(&mut Item, Evidence) -> Result<()>,
-) -> Result<Value> {
-    nonempty(quote, "evidence")?;
-    let words = crate::evidence::Directive::read(store, &caller.session_id, quote, explicit)?;
-    operate(store, caller, None, true, |st, _, _, document| {
-        let evidence = words.confirm(st)?;
-        let index = item_index(&document.schedule, id)?;
-        let item = &mut document.schedule.items[index];
-        change(item, evidence)?;
-        Ok(json!({"item":item}))
-    })
+/// Names an item in `root_actions`, where two teams may each have a `w-1`.
+fn item_key(schedule: &Schedule, item: &str) -> String {
+    format!("{}/{item}", schedule.id)
 }

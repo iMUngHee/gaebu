@@ -18,7 +18,9 @@ mod operations;
 pub mod request;
 mod runtime;
 mod state;
-pub use dispatch::{Reserved, dispatch_item, hold_item, reconcile, release_item, reserve};
+pub use dispatch::{
+    Reserved, dispatch_item, hold_item, reconcile, release_item, reserve, shown_item_hold,
+};
 pub use handoff::{adopt, offer};
 pub use operations::{
     abandon_attempt, add_item, archive_history, cancel_item, complete_item, retire_attempt,

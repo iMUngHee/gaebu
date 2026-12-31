@@ -85,9 +85,11 @@ unique among the team's active members.
   own authority is valid, and the team is active.
 - **Evidence**: the user's words behind a root directive: `session_id`,
   `prompt_seq`, `sha256`, `attest` (`composer`, `hook_filtered`, `fixture`),
-  `quote`, `at`, and `strength`. `strength` is `explicit` when the words name
-  both the action and its target, `inferred` when the agent interpreted
-  either ("가절월 줄게", "개부해라"). It is recorded and shown, never enforced.
+  `quote`, `at`, and `strength`. Words from Discord have 2^52 plus the number
+  of the pager mail as `prompt_seq`, and `hook_filtered`. `strength` is
+  `explicit` when the words name both the action and its target, `inferred`
+  when the agent interpreted either ("가절월 줄게", "개부해라"). It is recorded
+  and shown, never enforced.
   When the user later confirms an inferred appointment in explicit words,
   `appoint <alias> --explicit` replaces the root grant's evidence and keeps
   the inferred quote in the team record; inferred words never replace
@@ -106,9 +108,8 @@ unique among the team's active members.
   commander's own decision has no evidence there. A dismissal is refused
   whenever its alias went to the seat after the words.
   Repeating a directive whose seat has since ended or moved, or with other
-  arguments, is refused with `conflict`. A Schedule item keeps no trace of a
-  release, so a late retry can hold an item again but cannot lift a newer
-  hold said in another prompt.
+  arguments, is refused with `conflict`. The release of a Schedule item is kept
+  under the Schedule's id and the item's, as `<schedule>/<item>`.
 - **Duty**: `intent`, `outcome`, `scope`, `decision_rights`, `escalate_on`,
   `done_criteria`, optional `plan_ref` and `exec_root`, `status` (`proposed`,
   `accepted`, `declined`, `blocked`, `done`, `cancelled`, `handed_off`), a
@@ -153,9 +154,9 @@ unique among the team's active members.
   is vacant or pending.
   The human's reply is recorded by the asker with `gaebu answer <id>
   --evidence "<words>"`: the human's whole current prompt in the asker's
-  session, said after the question. That prompt becomes the `answer`, and its
-  evidence is kept with the root directives. They confer no grant and lift no
-  hold. An `answered` escalation with no `to` is always the human's.
+  session, or their whole answer to it on Discord, said after the question. That
+  text becomes the `answer`, and its evidence is kept with the root directives.
+  They confer no grant and lift no hold. An `answered` escalation with no `to` is always the human's.
   An answer stays in the state while its duty is open.
   `closed_at` records answer, withdrawal or supersession time. Legacy closed
   entries without it use `answered_at`, then `created_at`, for retention.
@@ -579,7 +580,7 @@ counts. `gaebu repair` remains the explicit recovery path.
 
 | Concept | Why not |
 | --- | --- |
-| A hold an agent sets or lifts | A stop is the person's: holds come and go only through root directives that quote the person's current prompt. A commander that wants work stopped cancels or amends it. |
+| A hold an agent sets or lifts | A stop is the person's: holds come and go only through root directives that quote the person's current prompt or their [words from Discord](threat-model.md#words-from-discord). A commander that wants work stopped cancels or amends it. |
 | `DutyStatus::Held` | A status would lose what the duty was doing; a separate `hold` field returns it to its own status when lifted. |
 | Lifting a hold on a question, a new clue or automated feedback | None of these is the person deciding to resume. |
 | An unverified `source` | A quote that matches no prompt recorded in the issuer's own session is refused, not stored as provenance. |

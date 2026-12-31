@@ -385,7 +385,7 @@ pub fn root_rebind(
         }
         return Ok(out("already rebound", vec![m.id]));
     }
-    refuse_overruled(st, ev, "rebind", &m.id)?;
+    refuse_overruled(st, ev, "rebind", &m.id, &m.id)?;
     newer(ev, m.created_at)?;
     if m.binding.alias == member {
         refuse_moved(st, ev, member, Names::Holder(&m))?;
@@ -411,12 +411,14 @@ pub(crate) fn require_root_evidence(st: &State, ev: &Evidence) -> Result<()> {
 }
 
 /// Refuse words older than a later directive that took `action` on `target`:
-/// a command retried late must not undo what the human said since.
-pub(super) fn refuse_overruled(
+/// a command retried late must not undo what the human said since. `name` is
+/// what the caller calls the target.
+pub(crate) fn refuse_overruled(
     st: &State,
     ev: &Evidence,
     action: &str,
     target: &str,
+    name: &str,
 ) -> Result<()> {
     let suffix = format!(":{action}:{target}");
     let overruled = st.root_actions.iter().any(|(key, done)| {
@@ -425,7 +427,7 @@ pub(super) fn refuse_overruled(
     if overruled {
         return refuse(
             Reason::NoUserEvidence,
-            format!("the human said something newer about {target} ({action}); ask again"),
+            format!("the human said something newer about {name} ({action}); ask again"),
         );
     }
     Ok(())
