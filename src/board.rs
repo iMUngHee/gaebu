@@ -4,7 +4,7 @@
 use crate::authz;
 use crate::card::{DutyView, duty_view, root_title};
 use crate::error::Result;
-use crate::model::{BindingState, EscalationStatus, Member, MemberStatus, Ms, State};
+use crate::model::{BindingState, Escalation, EscalationStatus, Member, MemberStatus, Ms, State};
 use crate::schedule_view;
 use crate::stage::{Stage, presence};
 use crate::store::Store;
@@ -59,6 +59,33 @@ pub struct BoardMember {
     /// Open duties in panel order (by stage).
     pub duties: Vec<DutyView>,
     pub leases: Vec<String>,
+}
+
+/// How long after the last sign of its asker a question still waits for the human.
+const FORGOTTEN_MS: Ms = 30 * 24 * 60 * 60 * 1000;
+
+/// Whether the asker has long been silent, and no open duty waits for the answer.
+/// By then the work has gone on without it or was left.
+fn is_forgotten(
+    st: &State,
+    question: &Escalation,
+    now: Ms,
+    seen_of: &dyn Fn(&Member) -> Option<Ms>,
+) -> bool {
+    let duty = question.duty.as_ref().and_then(|id| st.duties.get(id));
+    if duty.is_some_and(|duty| duty.status.is_open()) {
+        return false;
+    }
+    let asker = st.members.get(&question.from);
+    let signs = [
+        asker.map(|m| m.binding.designated_at),
+        asker.and_then(seen_of),
+    ];
+    let last = signs
+        .into_iter()
+        .flatten()
+        .fold(question.created_at, Ms::max);
+    now.saturating_sub(last) >= FORGOTTEN_MS
 }
 
 /// The roster of `teams` (all when `None`). `seen` gives a session's last
@@ -156,6 +183,7 @@ pub fn board(
         .values()
         .filter(|e| e.to.is_none() && e.status == EscalationStatus::Open)
         .filter(|e| authz::asker_seated(st, e))
+        .filter(|e| !is_forgotten(st, e, now, &seen_of))
         .filter(|e| team.is_none_or(|id| e.team == id))
         .map(|e| {
             // The human replies in the asker's session, when there is one.

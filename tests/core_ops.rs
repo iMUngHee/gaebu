@@ -2238,11 +2238,35 @@ fn escalations_reroute_after_commit() {
 /// not count it for the human forever.
 #[test]
 fn board_hides_questions_nobody_waits_for() {
-    let (mut s, a, _, _) = chain();
+    let (mut s, a, b, _) = chain();
     ops::escalate(&mut s, 30, &a, None, "ship it?").unwrap();
     let queue = |s: &State| gaebu::board::board(s, 50, None, &|_| None).user_queue;
     // The human answers in the asker's session, so the row names it.
     assert_eq!(queue(&s), ["e-21 root (test): ship it?"]);
+    // A month after the last sign of the asker, its work has gone on without
+    // the answer.
+    let month = 30 * 24 * 60 * 60 * 1000;
+    let later = |now, seen| gaebu::board::board(&s, now, None, &|_| seen).user_queue;
+    let none = Vec::<String>::new();
+    assert_eq!(later(29 + month, None).len(), 1);
+    assert_eq!(later(29 + month, Some(28)).len(), 1);
+    assert_eq!(later(30 + month, None), none);
+    assert_eq!(later(30 + month, Some(31)).len(), 1);
+    let mut left = s.clone();
+    ops::mark_vacant(&mut left, 35, &a.member, "pager_gone").unwrap();
+    let left = gaebu::board::board(&left, 30 + month, None, &|_| None).user_queue;
+    assert_eq!(left, none);
+    // A seat given to another session is a sign of life.
+    let mut again = s.clone();
+    ops::root_rebind(&mut again, 31, &ev(31), &a.member, "root-next").unwrap();
+    let again = gaebu::board::board(&again, 30 + month, None, &|_| None).user_queue;
+    assert_eq!(again.len(), 1);
+    // An open duty still waits for its answer, however long that takes.
+    let mut waiting = s.clone();
+    let duty = accept(&mut waiting, &a, &b);
+    waiting.escalations.values_mut().next().unwrap().duty = Some(duty);
+    let waiting = gaebu::board::board(&waiting, 30 + month, None, &|_| None).user_queue;
+    assert_eq!(waiting.len(), 1);
     ops::mark_vacant(&mut s, 35, &a.member, "pager_gone").unwrap();
     assert_eq!(queue(&s), ["e-21 root [vacant] (test): ship it?"]);
     let team = s.teams.keys().next().unwrap().clone();

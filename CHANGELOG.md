@@ -9,6 +9,20 @@ Each entry says what changed for someone running Gaebu: commands, refusals,
 cards, state, the mod. It also says whether an older binary can still read
 the state, and anything to do after upgrading.
 
+## 0.14.1 — 2026-12-31
+
+### Changed
+
+- The board and the status line no longer show a question to the human once
+  the session that asked has given no sign for 30 days, unless an open duty
+  waits for the answer. The question stays in the state, and comes back
+  when that session does.
+
+### Upgrading
+
+Nothing to do. The state format is unchanged, and 0.14.0 reads the same
+records.
+
 ## 0.14.0 — 2026-12-31
 
 ### Added
