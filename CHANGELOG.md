@@ -9,6 +9,27 @@ Each entry says what changed for someone running Gaebu: commands, refusals,
 cards, state, the mod. It also says whether an older binary can still read
 the state, and anything to do after upgrading.
 
+## 0.12.0 — 2026-12-31
+
+### Changed (609a173)
+
+- A live pager roster entry with the bound session and alias saves a
+  separate lookup per member on board reads and command refreshes. Missing
+  and mismatched aliases still get a separate check.
+- Claude and Codex hooks skip duplicate prompt cards. Session start,
+  post-compaction events and changed cards restore context. A composing
+  Claude mod supplies its own card. Run `gaebu me` for an explicit refresh.
+- CLI and MCP Schedule dispatch accept a brief without `scope` for the
+  whole item and use `default` when the retry key is omitted. Continue
+  specifying distinct keys for parallel assignments. The CLI now accepts
+  `--expected-revision` to guard against dispatching a changed item.
+
+### Upgrading
+
+Install the binary and restart existing MCP servers to pick up the new
+tool schema. Hook commands stay the same. Older binaries can still read
+the state, session logs and fully resolved Schedule manifests.
+
 ## 0.11.4 — 2026-12-31
 
 ### Fixed
