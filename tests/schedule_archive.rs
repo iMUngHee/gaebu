@@ -631,6 +631,80 @@ fn board_waits_for_the_schedule_document_too() {
 }
 
 #[test]
+fn a_dispatched_item_can_be_renamed_but_its_contract_cannot_change() {
+    let f = Fixture::new();
+    let item = f.add("W7 fix it", &[]);
+    let dispatch = f.dispatch(&item, "work").unwrap();
+    let update = |args: Value| f.call("schedule_update", args);
+    let pm_ref = json!({"task":"K","item":"i","plan":"p.md"});
+    for (field, value) in [
+        ("scope", json!(["docs/**"])),
+        ("depends_on", json!([])),
+        ("pm_ref", pm_ref),
+    ] {
+        let refused = update(json!({"item":item,"title":"Fix it",field:value})).unwrap_err();
+        assert_eq!(refused.message, "dispatched item contract is immutable");
+    }
+    assert_eq!(f.document().items[0].title, "W7 fix it", "all or nothing");
+
+    let manifest = f.document().items[0].dispatches[0].manifest_hash.clone();
+    let renamed = update(json!({"item":item,"title":"Fix the search"})).unwrap();
+    assert_eq!(renamed["item"]["title"], "Fix the search");
+    assert_eq!(f.document().items[0].dispatches[0].manifest_hash, manifest);
+    let records = f.store.read().unwrap().records;
+    let record = records.last().unwrap();
+    assert_eq!(
+        record.text,
+        format!("schedule {item} title changed from 'W7 fix it' to 'Fix the search'")
+    );
+    // The same title again changes nothing and records nothing.
+    update(json!({"item":item,"title":"Fix the search"})).unwrap();
+    assert_eq!(f.store.read().unwrap().records.len(), records.len());
+
+    f.done(dispatch["duty"].as_str().unwrap());
+    // Without an archive the completed item stays in the document.
+    fs::create_dir(f.archive_path()).unwrap();
+    f.complete(&item);
+    let late = update(json!({"item":item,"title":"Too late"})).unwrap_err();
+    assert_eq!(late.message, "completed item contract is immutable");
+}
+
+#[test]
+fn a_cancelled_item_keeps_its_title() {
+    let f = Fixture::new();
+    let item = f.add("stop this", &[]);
+    f.dispatch(&item, "work").unwrap();
+    f.call("schedule_cancel", json!({"item":item,"reason":"no need"}))
+        .unwrap();
+    let late = f.call("schedule_update", json!({"item":item,"title":"Other"}));
+    assert_eq!(
+        late.unwrap_err().message,
+        "a cancelled item keeps its title"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_rename_whose_record_fails_still_says_that_it_is_done() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new();
+    let item = f.add("W7 fix it", &[]);
+    f.dispatch(&item, "work").unwrap();
+    let allow = |mode| {
+        let mode = fs::Permissions::from_mode(mode);
+        fs::set_permissions(f.store.home(), mode).unwrap();
+    };
+    allow(0o500);
+    let renamed = f.call("schedule_update", json!({"item":item,"title":"Fix it"}));
+    allow(0o700);
+    let renamed = renamed.unwrap();
+    assert_eq!(renamed["item"]["title"], "Fix it");
+    assert_eq!(f.document().items[0].title, "Fix it");
+    let error = renamed["record_error"].as_str().unwrap();
+    assert!(error.contains("from 'W7 fix it' to 'Fix it'"), "{error}");
+}
+
+#[test]
 fn revision_and_io_failure() {
     let f = Fixture::new();
     let item = f.add("done", &[]);

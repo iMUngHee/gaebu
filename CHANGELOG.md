@@ -9,6 +9,20 @@ Each entry says what changed for someone running Gaebu: commands, refusals,
 cards, state, the mod. It also says whether an older binary can still read
 the state, and anything to do after upgrading.
 
+## 0.13.1 — 2026-12-31
+
+### Changed
+
+- `gaebu schedule update <item> --title` works after the item was
+  dispatched, so a team can keep the names people read plain. The new name
+  is a team record. Scope, dependencies and references stay fixed.
+
+### Upgrading
+
+Nothing to do. Running MCP servers refuse the change until they restart;
+the command does not. The state format is unchanged, and 0.13.0 reads the
+same records.
+
 ## 0.13.0 — 2026-12-31
 
 ### Added

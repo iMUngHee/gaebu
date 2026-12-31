@@ -98,6 +98,8 @@ pub enum Change {
         #[arg(long)]
         pm_ref: Option<String>,
     },
+    /// Change an open item. Its first dispatch fixes the scope, dependencies
+    /// and reference.
     Update {
         item: String,
         #[arg(long)]

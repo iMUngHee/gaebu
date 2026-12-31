@@ -240,7 +240,10 @@ reservations still require an in-scope, unheld accepted duty from a real superio
 
 Before the first dispatch, an incomplete item's title, scope, dependencies and
 owner may change under revision checks. After dispatch, its semantic contract
-is immutable; changing priority remains possible. Completed work cannot silently
+is immutable: scope, dependencies and reference. Changing priority remains
+possible, and the title may change until the item is completed or cancelled, because the worker's manifest does
+not hold it, and the new title is a team record. If only that record cannot be
+written, the answer carries `record_error`. Completed work cannot silently
 acquire a different scope or dependencies under old acceptance evidence. Corrected
 work needs an explicit retired predecessor and a fresh dispatch token.
 `duty amend` cannot rewrite a linked manifest. For a sequencing clarification

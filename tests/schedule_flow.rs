@@ -245,12 +245,9 @@ fn same_dispatch_retry_is_idempotent_and_rejects_semantic_amendment() {
     assert_eq!(first["duty"], second["duty"]);
     assert_eq!(f.store.read().unwrap().duties.len(), 1);
     assert_eq!(
-        f.call(
-            "schedule_update",
-            json!({"item":item,"title":"different work"})
-        )
-        .unwrap_err()
-        .reason,
+        f.call("schedule_update", json!({"item":item,"scope":["docs/**"]}))
+            .unwrap_err()
+            .reason,
         Reason::Conflict
     );
     let duty = first["duty"].as_str().unwrap();

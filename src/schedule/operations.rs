@@ -3,7 +3,7 @@ use super::runtime::{
     authorize_manager, authorize_master, dependencies_ready, operate, runtime_duty,
 };
 use super::*;
-use crate::{authz, identity::Caller, store::Store};
+use crate::{authz, identity::Caller, model::RecordKind, ops, store::Store};
 use serde_json::{Value, json};
 
 /// Archive terminal items and enforce the byte limit; `heal` also deletes
@@ -69,8 +69,11 @@ pub fn add_item(store: &Store, caller: &Caller, args: &AddItem) -> Result<Value>
     )
 }
 
+/// Change an item. Its first dispatch fixes the scope, dependencies and
+/// reference, but not the title, which the worker's contract does not hold.
 pub fn update_item(store: &Store, caller: &Caller, args: &UpdateItem) -> Result<Value> {
-    operate(
+    let mut renamed = None;
+    let mut value = operate(
         store,
         caller,
         args.expected_revision,
@@ -79,12 +82,14 @@ pub fn update_item(store: &Store, caller: &Caller, args: &UpdateItem) -> Result<
             let index = item_index(&document.schedule, &args.item)?;
             let item = document.schedule.items[index].clone();
             authorize_manager(st, actor, team, &item.scope)?;
-            let contract = args.title.is_some()
-                || args.scope.is_some()
-                || args.depends_on.is_some()
-                || args.pm_ref.is_some();
-            if item.completion.is_some() && (contract || args.owner_bu.is_some()) {
+            let contract =
+                args.scope.is_some() || args.depends_on.is_some() || args.pm_ref.is_some();
+            let named = contract || args.title.is_some() || args.owner_bu.is_some();
+            if item.completion.is_some() && named {
                 return Err(conflict("completed item contract is immutable"));
+            }
+            if item.cancellation.is_some() && args.title.is_some() {
+                return Err(conflict("a cancelled item keeps its title"));
             }
             if !item.dispatches.is_empty() && contract {
                 return Err(conflict("dispatched item contract is immutable"));
@@ -99,8 +104,12 @@ pub fn update_item(store: &Store, caller: &Caller, args: &UpdateItem) -> Result<
                 vec![]
             };
             let changed = &mut document.schedule.items[index];
-            if let Some(title) = &args.title {
+            if let Some(title) = args.title.as_ref().filter(|title| **title != item.title) {
                 changed.title = title.clone();
+                renamed = Some(format!(
+                    "schedule {} title changed from '{}' to '{title}'",
+                    item.id, item.title
+                ));
             }
             if let Some(priority) = args.priority {
                 changed.priority = priority;
@@ -122,7 +131,27 @@ pub fn update_item(store: &Store, caller: &Caller, args: &UpdateItem) -> Result<
             validate(&document.schedule)?;
             Ok(value)
         },
-    )
+    )?;
+    if let Some(text) = renamed {
+        let recorded = transaction(store, caller, |st, actor| {
+            let team = st.members[&actor.member].team.clone();
+            ops::record_change(
+                st,
+                now_ms(),
+                &actor.member,
+                &[],
+                &text,
+                ops::Notify::Record,
+                (RecordKind::Change, &team),
+            );
+            Ok(())
+        });
+        // The title is already changed, and a second try would find nothing to do.
+        if let Err(error) = recorded {
+            value["record_error"] = json!(format!("{text}: {}", error.message));
+        }
+    }
+    Ok(value)
 }
 
 /// The task master accepts the reviewed result, which releases dependents.
