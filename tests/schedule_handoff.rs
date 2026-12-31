@@ -1577,7 +1577,8 @@ fn adoption_rechecks_same_words_from_a_new_prompt_under_the_state_lock() {
         .write(true)
         .open(f.store.home().join("state.lock"))
         .unwrap();
-    lock.try_lock().unwrap();
+    // A child that another test starts holds a copy of the lock until it runs.
+    lock.lock().unwrap();
     let store = Store::open(f.store.home()).unwrap();
     let caller = f.teams[1].root.clone();
     let source = f.teams[0].id.clone();
