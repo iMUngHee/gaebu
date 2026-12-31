@@ -148,6 +148,11 @@ pub fn duty_respond(
     d.version += 1;
     d.updated_at = now;
     let issuer = d.issuer.clone();
+    let told = if accept {
+        ""
+    } else {
+        note_told(st, &issuer, &a.id, note.unwrap_or_default())
+    };
     changed(
         st,
         now,
@@ -160,10 +165,22 @@ pub fn duty_respond(
         if accept {
             Notify::Record
         } else {
-            Notify::Act(NoticeKind::Update)
+            Notify::Report(NoticeKind::Update, duty, note.unwrap_or_default())
         },
     );
-    Ok(out("duty response recorded", vec![duty.into()]))
+    let summary = format!("duty response recorded{told}");
+    Ok(out(&summary, vec![duty.into()]))
+}
+
+/// What the assignee learns about a note: whether a second message is needed.
+fn note_told(st: &State, issuer: &str, assignee: &str, note: &str) -> &'static str {
+    if note.trim().is_empty() || issuer == assignee {
+        return "";
+    }
+    match st.members.get(issuer).map(|m| m.binding.state) {
+        Some(BindingState::Bound) => "; the issuer's notice carries your note",
+        _ => "; no session holds the issuer's seat, so your note may stay unread",
+    }
 }
 
 /// Assignee marks blocked (with note) or unblocked, or declares done.
@@ -201,9 +218,11 @@ pub fn duty_progress(
     d.status = status;
     d.wait = None;
     d.note = note.map(str::to_owned);
+    let note = note.unwrap_or_default();
     d.version += 1;
     d.updated_at = now;
     let issuer = d.issuer.clone();
+    let told = note_told(st, &issuer, &a.id, note);
     changed(
         st,
         now,
@@ -213,10 +232,16 @@ pub fn duty_progress(
         if status == DutyStatus::Accepted {
             Notify::Record
         } else {
-            Notify::Act(NoticeKind::Update)
+            Notify::Report(NoticeKind::Update, duty, note)
         },
     );
-    Ok(out("duty progress recorded", vec![duty.into()]))
+    let told = if status == DutyStatus::Accepted {
+        ""
+    } else {
+        told
+    };
+    let summary = format!("duty progress recorded{told}");
+    Ok(out(&summary, vec![duty.into()]))
 }
 
 /// Issuer or a holder of `amend` above changes a duty (bumps version).

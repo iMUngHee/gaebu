@@ -9,6 +9,31 @@ Each entry says what changed for someone running Gaebu: commands, refusals,
 cards, state, the mod. It also says whether an older binary can still read
 the state, and anything to do after upgrading.
 
+## 0.13.0 — 2026-12-31
+
+### Added
+
+- `gaebu board --since <token> --wait <seconds>` answers as soon as the
+  board changes, so a program can follow it without asking again and
+  again. With `--json`, `--finished-since <unix ms>` lists the work signed
+  off since then.
+- `gaebu schedule dispatch --spec @<path>` reads the brief from a file, and
+  `--add <text>` puts a paragraph after its intent.
+
+### Changed
+
+- The notice of a decline, a block, a handoff or a completion carries the
+  assignee's note. The issuer reads the result there, and the worker needs
+  no second message. The command says so, or that no session holds the
+  issuer's seat.
+
+### Upgrading
+
+Install the binary and restart existing MCP servers for the new note
+description. The state format is unchanged, and 0.12.1 reads the same
+records. An older binary still sends notices without the note. The rules
+in `rules/gaebu.md` gained one line; copy it if you keep a copy.
+
 ## 0.12.1 — 2026-12-31
 
 ### Changed

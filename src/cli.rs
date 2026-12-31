@@ -50,6 +50,14 @@ enum Cmd {
         /// Print nothing but `unchanged` when the board still has this token.
         #[arg(long)]
         since: Option<String>,
+        /// With `--since`, answer as soon as the board changes, or after this
+        /// many seconds.
+        #[arg(long, value_name = "SECONDS", requires = "since")]
+        wait: Option<u32>,
+        /// With `--json`, also list the work completed since then (Unix time
+        /// in milliseconds) in each Schedule's `finished`.
+        #[arg(long, value_name = "MS")]
+        finished_since: Option<u64>,
     },
     /// Root directive: give 가절월 to a pager alias (quote the user's words).
     /// With --explicit on a commander appointed from inferred words, confirms
@@ -361,8 +369,11 @@ enum DutyCmd {
     Unblock {
         duty: String,
     },
+    /// Declare a duty complete. The issuer is told at once, with the note.
     Done {
         duty: String,
+        /// Result, evidence and what is left. It goes out with the notice, so
+        /// send no second message.
         #[arg(long, default_value = "")]
         note: String,
     },
@@ -772,14 +783,34 @@ fn dispatch(cmd: Cmd, json: bool, pager: &dyn Pager) -> Result<()> {
             }
             Ok(())
         }
-        Cmd::Board { since } => {
-            let store = open_store()?;
-            if let Err(e) = identity::refresh_bindings(&store, pager) {
-                eprintln!("gaebu: binding refresh skipped: {e}");
+        Cmd::Board {
+            since,
+            wait,
+            finished_since,
+        } => {
+            if finished_since.is_some() && !json {
+                return Err(Error::new(
+                    Reason::InvalidArgument,
+                    "--finished-since needs --json",
+                ));
             }
-            let st = store.read_view()?;
-            let mut v = board::board(&st, now_ms(), None, &|sid| store.last_seen(sid));
-            board::enrich(&store, &st, &mut v);
+            let store = open_store()?;
+            let read = || {
+                if let Err(e) = identity::refresh_bindings(&store, pager) {
+                    eprintln!("gaebu: binding refresh skipped: {e}");
+                }
+                let st = store.read_view()?;
+                let mut v = board::board(&st, now_ms(), None, &|sid| store.last_seen(sid));
+                board::enrich(&store, &st, &mut v, finished_since);
+                Ok(v)
+            };
+            let v = match (&since, wait) {
+                (Some(token), Some(seconds)) => {
+                    let limit = std::time::Duration::from_secs(seconds.into());
+                    board::wait(&store, token, limit, &read)?
+                }
+                _ => read()?,
+            };
             if since.as_deref() == Some(v.token.as_str()) {
                 if json {
                     println!(

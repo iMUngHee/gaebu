@@ -163,8 +163,8 @@ unique among the team's active members.
   `refs`, `text`.
 - **Outbox**: notices waiting to be delivered with `pager send`, where the
   target is the recipient's session id, or its pager alias while the seat is
-  pending. `body` is what is sent; `text` is the body without its record id, the
-  dedupe key. `kind` is the pager kind: `release` for a cancellation, a
+  pending. `body` is what is sent, with any note below its line; `text` is the
+  body without its record id, the dedupe key. `kind` is the pager kind: `release` for a cancellation, a
   dismissal and a hold, which pager delivers even to a recipient whose wakes
   are paused, and `update` for everything else. Each notice is sent with the
   event id `gaebu-<runtime id>-<notice id>-<kind>`, so the same session
@@ -220,6 +220,12 @@ finish its check leaves the seat pending until the session's next prompt, and
 a page pager refuses ten times ends as an "undelivered notice" record. A page
 still queued when the seat is confirmed or rebound again is dropped. A vacant
 seat gets no notice.
+
+A decline, a block, a handoff and a completion carry the assignee's note under
+the notice's line, up to 4,000 characters; a longer one ends with the
+`gaebu duty show` command that prints it whole. The team record keeps only the
+line. One notice therefore reports the result, and a second message about it
+only wakes the issuer again.
 
 No notice goes to the actor's own session, or when the newest notice still
 queued for that target has the same `text` (also while a flush holds it), so
@@ -310,6 +316,20 @@ changes with time alone (a seat falling quiet) and stays when a commit changes
 nothing the board shows. `--since
 <token>` prints `{"rev": N, "token": "...", "unchanged": true}` when the board
 still has that token.
+
+A reader that follows the board adds `--wait <seconds>`: the command answers as
+soon as the token changes, or `unchanged` at the limit. It looks at the state
+and Schedule files four times a second and rebuilds the view only after one
+changed, or every 30 seconds for a stage that time alone changes. On a copy of
+a real store with 123 items a commit was answered within 0.3 seconds, and a
+minute without a change took 0.08 seconds of processor time. Repeat the command
+to keep following; nothing stays behind when the reader ends.
+
+With `--json`, `--finished-since <unix ms>` adds `finished` to each team's `schedule`: the
+items signed off since then, oldest first, as `id`, `title`, `at` and the
+`workers` that did them. The open `items` never include them. An archive that
+cannot be read gives `finished_error` instead and leaves the open work. Repeat
+the same value with `--since`, because the list is part of the token.
 
 ## Files
 

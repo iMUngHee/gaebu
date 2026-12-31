@@ -554,6 +554,82 @@ fn corrupt_archive_hash_and_missing_line_are_rejected() {
     f.add("active remains usable", &[]);
 }
 
+/// The built program's `board --json` and how long it took.
+fn board(f: &Fixture, args: &[&str]) -> (Value, std::time::Duration) {
+    let started = std::time::Instant::now();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gaebu"))
+        .args(["--json", "board"])
+        .args(args)
+        .env("GAEBU_HOME", f.store.home())
+        // No pager there, so the real one is never asked.
+        .env("PATH", f.store.home())
+        .output()
+        .unwrap();
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{errors}");
+    let shown = serde_json::from_slice(&output.stdout).unwrap();
+    (shown, started.elapsed())
+}
+
+#[test]
+fn board_lists_finished_work_beside_open_work_even_with_a_damaged_archive() {
+    let f = Fixture::new();
+    let item = f.add("original", &[]);
+    // One worker had both parts.
+    for key in ["a", "b"] {
+        let dispatch = f.dispatch(&item, key).unwrap();
+        f.done(dispatch["duty"].as_str().unwrap());
+    }
+    f.complete(&item);
+    f.add("still open", &[]);
+    let schedule = |args: &[&str]| board(&f, args).0["teams"][0]["schedule"].take();
+    assert_eq!(schedule(&[])["finished"], Value::Null);
+    let shown = schedule(&["--finished-since", "0"]);
+    assert_eq!(shown["finished"][0]["title"], "original");
+    assert_eq!(shown["finished"][0]["workers"], json!(["worker"]));
+    assert_eq!(shown["items"][0]["title"], "still open");
+    let archive = fs::read_to_string(f.archive_path()).unwrap();
+    fs::write(f.archive_path(), &archive[..archive.len() / 2]).unwrap();
+    let shown = schedule(&["--finished-since", "0"]);
+    assert_eq!(shown["items"][0]["title"], "still open");
+    assert_eq!(shown["finished"], Value::Null);
+    assert!(shown["finished_error"].is_string(), "{shown}");
+}
+
+#[test]
+fn board_waits_for_the_schedule_document_too() {
+    use std::time::{Duration, Instant};
+    let f = Fixture::new();
+    f.add("before", &[]);
+    let token = board(&f, &[]).0["token"].take();
+    let token = token.as_str().unwrap();
+    let (same, took) = board(&f, &["--since", token, "--wait", "1"]);
+    assert_eq!(same["unchanged"], true, "{same}");
+    assert!(took >= Duration::from_secs(1), "{took:?}");
+
+    // Someone edits the document while the view is being made.
+    let edited = std::cell::Cell::new(false);
+    let read = || {
+        let st = f.store.read_view()?;
+        let mut view = gaebu::board::board(&st, now_ms(), None, &|_| None);
+        gaebu::board::enrich(&f.store, &st, &mut view, None);
+        if !edited.replace(true) {
+            let mut document = f.document();
+            document.items[0].title = "after the edit".into();
+            f.write(&document);
+        }
+        Ok(view)
+    };
+    let st = f.store.read_view().unwrap();
+    let mut view = gaebu::board::board(&st, now_ms(), None, &|_| None);
+    gaebu::board::enrich(&f.store, &st, &mut view, None);
+    let started = Instant::now();
+    let seen = gaebu::board::wait(&f.store, &view.token, Duration::from_secs(20), &read).unwrap();
+    assert!(started.elapsed() < Duration::from_secs(5));
+    let schedule = seen.teams[0].schedule.as_ref().unwrap();
+    assert_eq!(schedule["items"][0]["title"], "after the edit");
+}
+
 #[test]
 fn revision_and_io_failure() {
     let f = Fixture::new();

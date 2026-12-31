@@ -113,7 +113,7 @@ fn tools() -> Vec<Value> {
         ("duty_issue", "Issue an outcome brief to a subordinate", json!({"assignee":string,"spec":{"type":"object","properties":{"intent":string,"outcome":string,"scope":strings,"decision_rights":string,"escalate_on":strings,"done_criteria":string,"plan_ref":{"type":["string","null"]},"exec_root":{"type":["string","null"]},"source_quote":{"type":"string","description":"The user's words this duty answers, quoted from a prompt in your own session"}},"required":["intent","outcome","scope","decision_rights","escalate_on","done_criteria"],"additionalProperties":false}}), vec!["assignee","spec"]),
         ("duty_accept", "Accept your duty", json!({"duty":string,"version":version}), vec!["duty"]),
         ("duty_decline", "Decline your duty with a reason", json!({"duty":string,"version":version,"note":string}), vec!["duty","note"]),
-        ("duty_done", "Declare your duty complete", json!({"duty":string,"note":string}), vec!["duty"]),
+        ("duty_done", "Declare your duty complete", json!({"duty":string,"note":{"type":"string","description":"Result, evidence and what is left. The issuer's notice carries it, so send no second message"}}), vec!["duty"]),
         ("lease_acquire", "Claim a resource inside your accepted duty scope", json!({"key":string,"mode":{"type":"string","enum":["exclusive","shared"]},"ttl_ms":{"type":"integer","minimum":1},"reason":string}), vec!["key"]),
         ("lease_release", "Release your resource claim", json!({"lease":string}), vec!["lease"]),
         ("escalate", "Ask your superior to resolve a decision", json!({"duty":string,"question":string}), vec!["question"]),
@@ -324,6 +324,6 @@ fn read(name: &str, args: &Value, store: &Store, caller: &identity::Caller) -> R
             .map_err(|e| Error::new(Reason::InvalidArgument, e.to_string()));
     }
     let mut view = board::board(&st, now, Some(&member.team), &|sid| store.last_seen(sid));
-    board::enrich(store, &st, &mut view);
+    board::enrich(store, &st, &mut view, None);
     serde_json::to_value(view).map_err(|e| Error::new(Reason::InvalidArgument, e.to_string()))
 }

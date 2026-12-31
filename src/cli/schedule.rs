@@ -4,8 +4,8 @@ use super::{mutating_caller, print_json};
 use crate::error::{Error, Reason, Result};
 use crate::pager::Pager;
 use crate::schedule::request::{
-    AddItem, Adopt, ArchiveHistory, CancelItem, CompleteItem, DispatchItem, EndAttempt, Offer,
-    Reconcile, UpdateItem,
+    AddItem, Adopt, ArchiveHistory, CancelItem, CompleteItem, DispatchBrief, DispatchItem,
+    EndAttempt, Offer, Reconcile, UpdateItem,
 };
 use crate::schedule::{self, PmRef};
 use crate::store::Store;
@@ -124,9 +124,13 @@ pub enum Change {
         key: Option<String>,
         #[arg(long = "to")]
         assignee: String,
-        /// JSON brief. Omit scope to take the whole item scope.
+        /// JSON brief, or `@<path>` to read it from a file. Omit scope to take
+        /// the whole item scope.
         #[arg(long)]
         spec: String,
+        /// A paragraph to put after the brief's intent.
+        #[arg(long, value_name = "TEXT")]
+        add: Option<String>,
         /// Refuse a stale item, including a scope changed since inspection.
         #[arg(long)]
         expected_revision: Option<u64>,
@@ -188,6 +192,15 @@ fn json_arg<T: DeserializeOwned>(flag: &str, text: &str) -> Result<T> {
     }
     serde_json::from_str(text)
         .map_err(|e| Error::new(Reason::InvalidArgument, format!("{flag}: {e}")))
+}
+
+/// A brief starts with `{`, so `@` can only name a file.
+fn brief_text(spec: String) -> Result<String> {
+    let Some(path) = spec.strip_prefix('@') else {
+        return Ok(spec);
+    };
+    std::fs::read_to_string(path)
+        .map_err(|e| Error::new(Reason::InvalidArgument, format!("--spec {path}: {e}")))
 }
 
 pub fn run(cmd: ScheduleCmd, json: bool, pager: &dyn Pager) -> Result<()> {
@@ -314,20 +327,27 @@ fn change(store: &Store, caller: &identity::Caller, cmd: Change) -> Result<Value
             key,
             assignee,
             spec,
+            add,
             expected_revision,
             predecessor,
-        } => schedule::dispatch_item(
-            store,
-            caller,
-            &DispatchItem {
-                item,
-                key,
-                assignee,
-                spec: json_arg("--spec", &spec)?,
-                predecessor,
-                expected_revision,
-            },
-        ),
+        } => {
+            let mut spec: DispatchBrief = json_arg("--spec", &brief_text(spec)?)?;
+            if let Some(text) = add {
+                spec.add(&text);
+            }
+            schedule::dispatch_item(
+                store,
+                caller,
+                &DispatchItem {
+                    item,
+                    key,
+                    assignee,
+                    spec,
+                    predecessor,
+                    expected_revision,
+                },
+            )
+        }
         Change::Reconcile { item, token } => {
             schedule::reconcile(store, caller, &Reconcile { item, token })
         }

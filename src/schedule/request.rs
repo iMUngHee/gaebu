@@ -62,6 +62,15 @@ pub struct DispatchBrief {
 }
 
 impl DispatchBrief {
+    /// Put a paragraph after the intent. The manifest keeps the joined text,
+    /// so a blank one changes nothing.
+    pub fn add(&mut self, text: &str) {
+        let text = text.trim();
+        if !text.is_empty() {
+            self.intent = format!("{}\n\n{text}", self.intent.trim_end());
+        }
+    }
+
     pub(super) fn resolve(&self, item_scope: &[String]) -> crate::Result<DispatchSpec> {
         Ok(DispatchSpec {
             intent: self.intent.clone(),

@@ -2853,15 +2853,116 @@ fn duplicate_pending_notice_not_queued() {
     ops::duty_progress(&mut s, 34, &b, &d, DutyStatus::Accepted, None).unwrap();
     ops::duty_progress(&mut s, 35, &b, &d, DutyStatus::Blocked, Some("stuck")).unwrap();
     assert_eq!(s.outbox.len(), 1);
-    // A notice migrated from schema 1 (text derived from its v1 body) dedupes too.
+    // A notice migrated from schema 1 (text derived from its v1 body, which
+    // had no note) dedupes too.
     let n = s.outbox[0].clone();
-    s.outbox[0].text = notice_key(&n.body.replacen(" — r-", " — r-9", 1));
-    assert_eq!(s.outbox[0].text, n.text);
+    let line = n.body.lines().next().unwrap();
+    let migrated = notice_key(&line.replacen(" — r-", " — r-9", 1));
+    assert_eq!(format!("{migrated}\nstuck"), n.text);
     // Delivered and gone: the same change again is a new notice.
     s.outbox.clear();
     ops::duty_progress(&mut s, 36, &b, &d, DutyStatus::Accepted, None).unwrap();
     ops::duty_progress(&mut s, 37, &b, &d, DutyStatus::Blocked, Some("stuck")).unwrap();
     assert_eq!(s.outbox.len(), 1);
+}
+
+#[test]
+fn a_report_reaches_the_issuer_with_its_note() {
+    let (mut s, a, b, _) = setup();
+    let issue = |s: &mut State| {
+        let d = ops::duty_issue(s, 20, &a, &b.member, spec()).unwrap().ids[0].clone();
+        s.outbox.clear();
+        d
+    };
+    let d = issue(&mut s);
+    ops::duty_respond(&mut s, 21, &b, &d, None, true, None).unwrap();
+    ops::duty_progress(&mut s, 22, &b, &d, DutyStatus::Blocked, Some("needs a key")).unwrap();
+    assert!(
+        s.outbox[0].body.ends_with("\nneeds a key"),
+        "{}",
+        s.outbox[0].body
+    );
+    ops::duty_progress(&mut s, 23, &b, &d, DutyStatus::Accepted, None).unwrap();
+    s.outbox.clear();
+    let note = "Two pages checked.\nOne is cut off: see review.md:8";
+    let done = ops::duty_progress(&mut s, 24, &b, &d, DutyStatus::Done, Some(note)).unwrap();
+    let body = &s.outbox[0].body;
+    let (first, rest) = body.split_once('\n').unwrap();
+    assert!(
+        first.contains(&format!("duty {d} progress: Done")),
+        "{body}"
+    );
+    assert_eq!(rest, note);
+    assert_eq!(s.outbox.len(), 1, "one notice, not one per part");
+    assert!(
+        done.summary.contains("notice carries your note"),
+        "the worker learns that no second message is needed: {}",
+        done.summary
+    );
+    // The duty keeps the note; the team record repeats only the fact.
+    let record = s.records.last().unwrap();
+    assert_eq!(record.text, format!("duty {d} progress: Done"));
+
+    // Nothing to add: the notice is the one line it was.
+    let d = issue(&mut s);
+    ops::duty_respond(&mut s, 25, &b, &d, None, true, None).unwrap();
+    let done = ops::duty_progress(&mut s, 26, &b, &d, DutyStatus::Done, Some("  ")).unwrap();
+    assert!(s.outbox[0].body.ends_with("gaebu me"));
+    assert!(!done.summary.contains("note"), "{}", done.summary);
+
+    let d = issue(&mut s);
+    ops::duty_respond(&mut s, 27, &b, &d, None, false, Some("wrong repository")).unwrap();
+    assert!(s.outbox[0].body.ends_with("\nwrong repository"));
+
+    // No program argument can hold a NUL, so it must not keep a notice back.
+    let d = issue(&mut s);
+    ops::duty_respond(&mut s, 28, &b, &d, None, true, None).unwrap();
+    ops::duty_progress(&mut s, 29, &b, &d, DutyStatus::Done, Some("a\0b")).unwrap();
+    assert!(s.outbox[0].body.ends_with("\nab"));
+}
+
+#[test]
+fn a_worker_learns_when_no_session_can_read_the_note() {
+    for state in [BindingState::Pending, BindingState::Vacant] {
+        let (mut s, a, b, _) = setup();
+        let accepted = accept(&mut s, &a, &b);
+        let d = ops::duty_issue(&mut s, 29, &a, &b.member, spec()).unwrap();
+        let seat = &mut s.members.get_mut(&a.member).unwrap().binding;
+        seat.state = state;
+        if state == BindingState::Pending {
+            seat.session_id = None;
+        }
+        let done = ops::duty_progress(&mut s, 30, &b, &accepted, DutyStatus::Done, Some("ok"));
+        let declined = ops::duty_respond(&mut s, 31, &b, &d.ids[0], None, false, Some("no"));
+        for outcome in [done, declined] {
+            let summary = outcome.unwrap().summary;
+            assert!(
+                summary.ends_with("your note may stay unread"),
+                "{state:?}: {summary}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_long_note_is_cut_in_the_notice_and_says_where_the_rest_is() {
+    let (mut s, a, b, _) = setup();
+    let d = ops::duty_issue(&mut s, 20, &a, &b.member, spec())
+        .unwrap()
+        .ids[0]
+        .clone();
+    ops::duty_respond(&mut s, 21, &b, &d, None, true, None).unwrap();
+    s.outbox.clear();
+    let note = "가".repeat(9_000);
+    ops::duty_progress(&mut s, 22, &b, &d, DutyStatus::Done, Some(&note)).unwrap();
+    let body = &s.outbox[0].body;
+    assert!(body.chars().count() < 4_300, "{}", body.chars().count());
+    assert!(
+        body.ends_with(&format!("(5000 more characters: gaebu duty show {d})")),
+        "{}",
+        body.chars().rev().take(80).collect::<String>()
+    );
+    assert_eq!(s.duties[&d].note.as_deref(), Some(note.as_str()));
 }
 
 #[test]

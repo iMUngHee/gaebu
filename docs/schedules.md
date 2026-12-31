@@ -209,6 +209,10 @@ Pass `--expected-revision` to refuse changes since inspection. Omitted
 same resolved manifest reuses the same duty. These defaults also apply to
 MCP `schedule_dispatch` (`key`, `spec.scope`, `expected_revision`).
 
+`--spec @<path>` reads the brief from a file, so a brief someone else prepared
+goes out unchanged. `--add <text>` puts one paragraph after its intent, and the
+manifest keeps the joined text. A field a brief does not have is refused.
+
 For parallel assignments use a distinct stable key per independent piece.
 Here the assignment has its own key and an explicit scope.
 

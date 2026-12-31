@@ -3,6 +3,7 @@
 
 use crate::authz;
 use crate::card::{DutyView, duty_view, root_title};
+use crate::error::Result;
 use crate::model::{BindingState, EscalationStatus, Member, MemberStatus, Ms, State};
 use crate::schedule_view;
 use crate::stage::{Stage, presence};
@@ -10,6 +11,8 @@ use crate::store::Store;
 use crate::titles::display;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BoardView {
@@ -179,15 +182,65 @@ pub fn board(
 }
 
 /// Attach each team's Schedule; one that cannot be read shows its error.
-pub fn enrich(store: &Store, st: &State, view: &mut BoardView) {
+/// `finished_since` adds the work completed since then under `finished`, for a
+/// reader that shows a day's results; it reads the archive, so others skip it.
+/// An archive that cannot be read leaves the open work and `finished_error`.
+pub fn enrich(store: &Store, st: &State, view: &mut BoardView, finished_since: Option<Ms>) {
     for team in &mut view.teams {
         if st.schedules.contains_key(&team.id) {
-            team.schedule = Some(schedule_view::view(store, st, &team.id).unwrap_or_else(|e| {
+            let mut schedule = schedule_view::view(store, st, &team.id).unwrap_or_else(|e| {
                 serde_json::json!({"registered": true, "state": "error", "error": e.message, "reason": e.reason})
-            }));
+            });
+            if let Some(since) = finished_since.filter(|_| schedule.get("error").is_none()) {
+                match schedule_view::finished(st, &team.id, since) {
+                    Ok(rows) => schedule["finished"] = rows.into(),
+                    Err(e) => schedule["finished_error"] = e.message.into(),
+                }
+            }
+            team.schedule = Some(schedule);
         }
     }
     refresh_board_token(view);
+}
+
+/// How often a waiting reader looks at the files the board comes from.
+const LOOK: Duration = Duration::from_millis(250);
+/// A seat falls quiet with time alone, which no file shows.
+const REREAD: Duration = Duration::from_secs(30);
+
+/// The board once it no longer has the token `since`, or as it is when
+/// `limit` has passed. `read` makes the whole view and runs only after a file
+/// behind it changed, so waiting costs a few file lookups a second.
+pub fn wait(
+    store: &Store,
+    since: &str,
+    limit: Duration,
+    read: &dyn Fn() -> Result<BoardView>,
+) -> Result<BoardView> {
+    let end = Instant::now() + limit;
+    let state = store.home().join("state.json");
+    loop {
+        // Before the read: a change during it shows as a new stamp after it.
+        let mut seen = vec![(state.clone(), stamp(&state))];
+        for document in store.read_view()?.schedules.values() {
+            let path = PathBuf::from(&document.path);
+            seen.push((path.clone(), stamp(&path)));
+        }
+        let view = read()?;
+        if view.token != since || Instant::now() >= end {
+            return Ok(view);
+        }
+        let reread = end.min(Instant::now() + REREAD);
+        while Instant::now() < reread && seen.iter().all(|(path, was)| stamp(path) == *was) {
+            std::thread::sleep(LOOK.min(reread.saturating_duration_since(Instant::now())));
+        }
+    }
+}
+
+/// Both files are replaced whole, so a commit always gives a new time.
+fn stamp(path: &Path) -> Option<(SystemTime, u64)> {
+    let file = std::fs::metadata(path).ok()?;
+    Some((file.modified().ok()?, file.len()))
 }
 
 fn refresh_board_token(view: &mut BoardView) {

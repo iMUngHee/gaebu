@@ -1,6 +1,6 @@
 //! The Schedule as the CLI, MCP, cards and the board show it.
 
-use crate::model::{MemberStatus, State, Strength, Verb, now_ms};
+use crate::model::{MemberStatus, Ms, State, Strength, Verb, now_ms};
 use crate::schedule::{
     self, ArchiveHead, AttemptState, Item, ItemStage, ItemState, Schedule, archive, in_order,
     item_state, read_document,
@@ -149,6 +149,45 @@ fn view_mode(store: &Store, st: &State, team: &str, all: bool) -> Result<Value> 
         Ok(
             json!({"registered":true,"schedule_id":reg.schedule_id,"path":reg.path,"revision":schedule.revision,"manager":manager,"items":items,"counts":counts,"next_action":next_action}),
         )
+    })
+}
+
+/// Work signed off at or after `since`, in the order it was. A finished item
+/// moves from the document to the archive on a later command, so both count.
+pub fn finished(st: &State, team: &str, since: Ms) -> Result<Vec<Value>> {
+    let Some(reg) = st.schedules.get(team) else {
+        return Ok(vec![]);
+    };
+    let path = Path::new(&reg.path);
+    let document = read_document(path)?;
+    archive::read_with_migration_retry(path, &document.schedule, |schedule| {
+        if schedule.id != reg.schedule_id {
+            return Err(identity_changed());
+        }
+        let archived = archive::load(path, schedule)?.items;
+        let mut rows: Vec<_> = schedule
+            .items
+            .iter()
+            .chain(&archived)
+            .filter_map(|item| Some((item.completion.as_ref()?.at, item)))
+            .filter(|(at, _)| *at >= since)
+            .collect();
+        rows.sort_by_key(|(at, _)| *at);
+        Ok(rows
+            .into_iter()
+            .map(|(at, item)| {
+                let mut workers = vec![];
+                for d in item.dispatches.iter().filter(|d| d.retired.is_none()) {
+                    if schedule::matching_origin(st, team, &d.assignee)
+                        && let Some(member) = st.members.get(&d.assignee.id)
+                        && !workers.contains(&&member.binding.alias)
+                    {
+                        workers.push(&member.binding.alias);
+                    }
+                }
+                json!({"id": item.id, "title": item.title, "at": at, "workers": workers})
+            })
+            .collect())
     })
 }
 

@@ -30,6 +30,10 @@ pub enum Notify<'a> {
     /// The recipient must do or stop doing something: a pager notice of the
     /// given kind to the bound session of each affected member.
     Act(NoticeKind),
+    /// As `Act`, with the author's note under the line, so the recipient needs
+    /// no second message. The team record leaves the note to the
+    /// duty, named first, which keeps it whole.
+    Report(NoticeKind, &'a str, &'a str),
     /// Visible on the next card; only the team record.
     Record,
     /// This member's seat awaits its session: a pager notice to the seat's
@@ -82,7 +86,14 @@ pub(crate) fn record_change(
         .map(|t| t.name.clone())
         .unwrap_or_else(|| team.clone());
     let id = st.mint("r");
-    let body = format!("[gaebu {team_name}] {actor_name}: {text} — {id} — gaebu me");
+    let note = match notify {
+        Notify::Report(_, duty, note) => note_lines(duty, note),
+        _ => String::new(),
+    };
+    let line = format!("[gaebu {team_name}] {actor_name}: {text}");
+    let body = format!("{line} — {id} — gaebu me{note}");
+    // As `notice_key`, with the note.
+    let key = line + &note;
     st.records.push(Record {
         id,
         team,
@@ -94,7 +105,7 @@ pub(crate) fn record_change(
     });
     let recipients: Vec<(String, String)> = match notify {
         Notify::Record => return,
-        Notify::Act(_) => affected
+        Notify::Act(_) | Notify::Report(..) => affected
             .iter()
             .filter_map(|id| Some((id.clone(), st.members.get(id)?.binding.session_id.clone()?)))
             .collect(),
@@ -107,10 +118,9 @@ pub(crate) fn record_change(
             .collect(),
     };
     let kind = match notify {
-        Notify::Act(kind) => kind,
+        Notify::Act(kind) | Notify::Report(kind, ..) => kind,
         Notify::Record | Notify::Seat(_) => NoticeKind::Update,
     };
-    let key = notice_key(&body);
     for (member, target) in recipients {
         if actor_session.as_deref() == Some(&target) {
             continue;
@@ -139,5 +149,27 @@ pub(crate) fn record_change(
             claimed_at: None,
             kind,
         });
+    }
+}
+
+/// Characters of a note a notice carries. A notice is one argument of
+/// `pager send`, and Windows caps a whole command line at 32,767.
+const NOTE_LIMIT: usize = 4_000;
+
+/// The note as it follows a notice's own line; nothing for a blank one.
+fn note_lines(duty: &str, note: &str) -> String {
+    // No program argument can hold a NUL, so the notice would never go out.
+    let note = note.replace('\0', "");
+    let note = note.trim();
+    if note.is_empty() {
+        return String::new();
+    }
+    match note.char_indices().nth(NOTE_LIMIT) {
+        None => format!("\n{note}"),
+        Some((cut, _)) => format!(
+            "\n{}\n({} more characters: gaebu duty show {duty})",
+            &note[..cut],
+            note[cut..].chars().count()
+        ),
     }
 }

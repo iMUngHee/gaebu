@@ -659,27 +659,36 @@ fn delegated_schedule_nested_team_hold_and_review_work_through_cli() {
         1,
         "a brief is an object with named fields"
     );
-    assert_eq!(
+    // A brief someone else wrote to a file goes out as it is, with one addition.
+    let file = project_dir.0.join("brief.json");
+    std::fs::write(&file, &spec).unwrap();
+    let from_file = format!("@{}", file.display());
+    let missing = format!("@{}", project_dir.0.join("none.json").display());
+    let dispatch = |spec: &str| {
+        let add = "Start from review.md.";
         gaebu(
             &pager,
             &[
                 "schedule", "dispatch", &item, "--key", "default", "--to", "worker", "--spec",
-                &spec
-            ]
-        ),
-        0
-    );
+                spec, "--add", add,
+            ],
+        )
+    };
+    assert_eq!(dispatch(&missing), 1);
+    assert_eq!(dispatch(&from_file), 0);
     let mut brief: serde_json::Value = serde_json::from_str(&spec).unwrap();
     brief.as_object_mut().unwrap().remove("scope");
+    brief["intent"] = "full CLI flow\n\nStart from review.md.".into();
     let short = brief.to_string();
     assert_eq!(
         gaebu(
             &pager,
             &[
-                "schedule", "dispatch", &item, "--to", "worker", "--spec", &short
+                "schedule", "dispatch", &item, "--to", "worker", "--spec", &short, "--add", "  "
             ]
         ),
-        0
+        0,
+        "a blank addition leaves the brief as it is"
     );
     assert_eq!(store.read().unwrap().duties.len(), 1);
     let duty = store.read().unwrap().duties.keys().next().unwrap().clone();
@@ -751,6 +760,21 @@ fn delegated_schedule_nested_team_hold_and_review_work_through_cli() {
         gaebu::schedule_view::view(&store, &st, &master.team).unwrap()["items"],
         serde_json::json!([])
     );
+    // A reader that asks for it sees what was finished, by whom.
+    let finished = |since| {
+        let mut view = gaebu::board::board(&st, now_ms(), None, &|sid| store.last_seen(sid));
+        gaebu::board::enrich(&store, &st, &mut view, since);
+        view.teams[0].schedule.as_ref().unwrap()["finished"].clone()
+    };
+    assert_eq!(finished(None), serde_json::Value::Null);
+    let rows = finished(Some(0));
+    assert_eq!(rows.as_array().unwrap().len(), 1, "{rows}");
+    assert_eq!(rows[0]["id"], item.as_str());
+    assert_eq!(rows[0]["title"], "reviewed work");
+    assert_eq!(rows[0]["workers"], serde_json::json!(["worker"]));
+    let at = rows[0]["at"].as_u64().unwrap();
+    assert_eq!(finished(Some(at)).as_array().unwrap().len(), 1);
+    assert_eq!(finished(Some(at + 1)), serde_json::json!([]));
     let mut card = gaebu::card::build(&st, &master.id, now_ms(), Some(now_ms())).unwrap();
     gaebu::card::enrich(&store, &st, &mut card);
     assert_eq!(
@@ -1685,6 +1709,57 @@ fn board_since_detects_quiet_transition() {
         gaebu(&pager, &["--json", "board", "--since", &after.token]),
         0
     );
+}
+
+#[test]
+fn board_wait_returns_when_the_board_changes() {
+    use std::time::{Duration, Instant};
+    let (_g, _dir, store) = setup();
+    let pager = FakePager::new(&[("s-gapu", "gapu"), ("s-nawi", "nawi")]);
+    let duty = team_with_duty(&store, &pager);
+    let read = || {
+        let st = store.read_view()?;
+        let mut view = gaebu::board::board(&st, gaebu::model::now_ms(), None, &|_| None);
+        gaebu::board::enrich(&store, &st, &mut view, None);
+        Ok(view)
+    };
+    let before = read().unwrap();
+
+    // Nothing happens: it gives up at the limit with the same board.
+    let started = Instant::now();
+    let same =
+        gaebu::board::wait(&store, &before.token, Duration::from_millis(400), &read).unwrap();
+    assert_eq!(same.token, before.token);
+    assert!(started.elapsed() >= Duration::from_millis(400));
+
+    // A commit that shows nothing does not end the wait; the next one does.
+    let home = store.home().to_path_buf();
+    let started = Instant::now();
+    let writer = std::thread::spawn(move || {
+        let store = Store::open(home).unwrap();
+        for step in 0..2 {
+            std::thread::sleep(Duration::from_millis(300));
+            store
+                .transact(gaebu::store::CLI_DEADLINE, |st| {
+                    match step {
+                        0 => st.next_id += 1,
+                        _ => st.duties.get_mut(&duty).unwrap().status = DutyStatus::Declined,
+                    }
+                    Ok(())
+                })
+                .unwrap();
+        }
+    });
+    let after = gaebu::board::wait(&store, &before.token, Duration::from_secs(20), &read).unwrap();
+    writer.join().unwrap();
+    assert_ne!(after.token, before.token);
+    assert!(started.elapsed() >= Duration::from_millis(600));
+    assert!(started.elapsed() < Duration::from_secs(5));
+
+    // Already changed: it answers at once.
+    let started = Instant::now();
+    gaebu::board::wait(&store, &before.token, Duration::from_secs(20), &read).unwrap();
+    assert!(started.elapsed() < Duration::from_secs(2));
 }
 
 #[test]
