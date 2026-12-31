@@ -98,7 +98,7 @@ fn advance(segment: &mut ArchiveSegment, line: &[u8], item: &Item) -> Result<()>
     let mut hash = Sha256::new();
     hash.update(previous);
     hash.update(line);
-    segment.chain = format!("{:x}", hash.finalize());
+    segment.chain = crate::evidence::lower_hex(&hash.finalize());
     segment.bytes = segment
         .bytes
         .checked_add(line.len() as u64)

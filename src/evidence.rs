@@ -128,7 +128,17 @@ pub fn normalize(prompt: &str) -> String {
 }
 
 pub fn sha256_hex(text: &str) -> String {
-    format!("{:x}", Sha256::digest(text.as_bytes()))
+    lower_hex(&Sha256::digest(text.as_bytes()))
+}
+
+pub(crate) fn lower_hex(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut result = String::with_capacity(2 * bytes.len());
+    for &byte in bytes {
+        result.push(char::from(DIGITS[usize::from(byte >> 4)]));
+        result.push(char::from(DIGITS[usize::from(byte & 15)]));
+    }
+    result
 }
 
 /// Treat a heartbeat from one hour before through ten seconds after the prompt

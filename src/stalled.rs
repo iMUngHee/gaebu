@@ -553,7 +553,7 @@ fn key(parts: &[&str]) -> String {
         hasher.update((part.len() as u64).to_be_bytes());
         hasher.update(part.as_bytes());
     }
-    format!("{:x}", hasher.finalize())[..16].to_owned()
+    crate::evidence::lower_hex(&hasher.finalize()[..8])
 }
 
 /// One line per finding at `now`, for a person reading the terminal.

@@ -9,6 +9,18 @@ Each entry says what changed for someone running Gaebu: commands, refusals,
 cards, state, the mod. It also says whether an older binary can still read
 the state, and anything to do after upgrading.
 
+## 0.12.1 — 2026-12-31
+
+### Changed
+
+- Updated the JSON parser and SHA-256 library. The parser restores its
+  recursion budget after a depth error. The new hash implementation
+  includes fixes for big-endian Arm and 32-bit RISC-V targets.
+- Release builds use whole-program optimization to reduce startup time
+  and executable size. Compiling a release can take longer.
+- The state format is unchanged. Version 0.12.0 can still read the
+  same records. No migration is needed.
+
 ## 0.12.0 — 2026-12-31
 
 ### Changed (609a173)

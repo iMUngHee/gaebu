@@ -3178,7 +3178,10 @@ fn heal_precheck_rejects_cross_segment_duplicates() {
             let seed: Vec<_> = (0..32)
                 .map(|i| u8::from_str_radix(&previous[i * 2..i * 2 + 2], 16).unwrap())
                 .collect();
-            let chain = format!("{:x}", Sha256::digest([seed, bytes.clone()].concat()));
+            let chain: String = Sha256::digest([seed, bytes.clone()].concat())
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect();
             let number = item.id.strip_prefix("w-").unwrap().parse::<u64>().unwrap();
             let segment = &mut head.segments[index];
             segment.bytes = bytes.len() as u64;

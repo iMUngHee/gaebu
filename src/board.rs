@@ -195,6 +195,6 @@ fn refresh_board_token(view: &mut BoardView) {
     view.rev = 0;
     view.token.clear();
     let bytes = serde_json::to_vec(&view).unwrap_or_default();
-    view.token = format!("{:x}", Sha256::digest(&bytes))[..16].to_owned();
+    view.token = crate::evidence::lower_hex(&Sha256::digest(&bytes)[..8]);
     view.rev = rev;
 }

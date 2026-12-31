@@ -11,7 +11,6 @@ use crate::model::{
 use crate::stage::{Stage, presence, stage};
 use crate::titles::display;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 pub const MAX_LINES: usize = 12;
 
@@ -377,7 +376,7 @@ pub fn build(st: &State, member: &str, now: Ms, last_seen: Option<Ms>) -> Option
         hash: String::new(),
     };
     let text = render_body(&card);
-    card.hash = format!("{:x}", Sha256::digest(text.as_bytes()));
+    card.hash = crate::evidence::sha256_hex(&text);
     Some(card)
 }
 
@@ -421,7 +420,7 @@ pub fn enrich(store: &crate::store::Store, st: &State, card: &mut Card) {
     let snapshot = view.to_string();
     card.schedule = Some(view);
     let semantic = format!("{}{}", render_body(card), snapshot);
-    card.hash = format!("{:x}", Sha256::digest(semantic.as_bytes()));
+    card.hash = crate::evidence::sha256_hex(&semantic);
 }
 
 /// "가절월", or "가절월(추론)" when the root grant came from inferred words.

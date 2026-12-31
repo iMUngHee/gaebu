@@ -772,3 +772,11 @@ fn a_notice_does_not_stand_in_for_the_composer() {
     s.refuses(QUOTE);
     assert_eq!(s.quote(POKE).unwrap().attest, Attest::Composer);
 }
+
+#[test]
+fn stored_prompt_digest_keeps_leading_zeroes_and_lowercase_hex() {
+    assert_eq!(
+        sha256_hex("abc"),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+}

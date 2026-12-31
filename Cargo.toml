@@ -1,6 +1,6 @@
 [package]
 name = "gaebu"
-version = "0.12.0"
+version = "0.12.1"
 edition = "2024"
 rust-version = "1.89"
 description = "Command tree, duties, leases and position cards for independent coding-agent sessions"
@@ -15,7 +15,7 @@ categories = ["command-line-utilities", "development-tools"]
 clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha2 = "0.10"
+sha2 = { version = "0.11", default-features = false }
 
 # Reads the crate's own module paths in tests/architecture.rs.
 [dev-dependencies]
@@ -32,3 +32,5 @@ unused_result_ok = "warn"
 
 [profile.release]
 strip = true
+lto = "fat"
+codegen-units = 1
